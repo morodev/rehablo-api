@@ -114,26 +114,27 @@ export const createCarePackage = asyncHandler(async (req, res) => {
     const fingerprint = JSON.stringify({templateId, patientId, payment, expectedTemplateUpdatedAt: body.expectedTemplateUpdatedAt ?? null});
     const result = await sequelize.transaction(async transaction => {
         await lockPackageOperation(req.tenantSchema!, key, transaction);
-        const patient = await packagePatient(req, patientId, 'care_package', 'create', transaction);
+        await packagePatient(req, patientId, 'care_package', 'create', transaction);
+        const structureId = packageSelectedStructure(req);
         await lockPatientSettlement(req.tenantSchema!, patientId, transaction);
         const existing = await CarePackage.schema(req.tenantSchema!).findOne({where: {idempotencyKey: key}, transaction});
         if (existing) {
             if ((existing.get('purchaseSnapshot') as any)?.requestFingerprint !== fingerprint || existing.get('patientId') !== patientId) treasuryError('Identificativo operazione già usato con dati diversi', 409);
             return {id: String(existing.get('id')), reused: true};
         }
-        const template = await PackageTemplate.schema(req.tenantSchema!).findOne({where: {id: templateId, structureId: patient.get('structureId'), isActive: true}, transaction, lock: transaction.LOCK.UPDATE});
+        const template = await PackageTemplate.schema(req.tenantSchema!).findOne({where: {id: templateId, structureId, isActive: true}, transaction, lock: transaction.LOCK.UPDATE});
         if (!template) treasuryError('Pacchetto non disponibile nella sede del paziente', 404);
         if (body.expectedTemplateUpdatedAt && (typeof body.expectedTemplateUpdatedAt !== 'string'
             || Date.parse(body.expectedTemplateUpdatedAt) !== new Date(template.get('updatedAt') as string).getTime())) {
             treasuryError('Il pacchetto è stato modificato: ricarica le condizioni prima di confermare', 409);
         }
-        const service = await packageService(req, template.get('serviceId'), String(patient.get('structureId')), transaction);
+        const service = await packageService(req, template.get('serviceId'), structureId, transaction);
         const contributionTenant = await Tenant.findByPk(req.user!.tenants[0].id, {transaction});
         const contribution = contributionPolicy(contributionTenant?.socialSecurityFund, contributionTenant?.socialSecurityPricingMode ?? 'EXCLUDED', contributionTenant?.socialSecurityRate ?? 4);
         const purchasedAt = packageToday(), validityDays = template.get('validityDays');
         const expiry = new Date(purchasedAt + 'T12:00:00Z');
         if (validityDays) expiry.setUTCDate(expiry.getUTCDate() + Number(validityDays));
-        const pack = await CarePackage.schema(req.tenantSchema!).create({structureId: patient.get('structureId'), patientId,
+        const pack = await CarePackage.schema(req.tenantSchema!).create({structureId, patientId,
             templateId, serviceId: service.id, serviceName: service.name, purchasedAt, name: template.get('name'),
             purchasedUnits: template.get('sessionCount'), remainingUnits: template.get('sessionCount'), totalPrice: template.get('totalPrice'),
             status: 'ACTIVE', expiresAt: validityDays ? expiry.toISOString().slice(0, 10) : null, idempotencyKey: key,
@@ -156,13 +157,13 @@ export const createPackagePayment = asyncHandler(async (req, res) => {
     return sendSuccessResponse(res, 200, await carePackageDetail(req, id));
 });
 export const packagePaymentOptions = asyncHandler(async (req, res) => {
-    const patient = await packagePatient(req, req.query.patientId, 'payment', 'create');
+    await packagePatient(req, req.query.patientId, 'payment', 'create');
     try {await packagePatient(req, req.query.patientId);}
     catch (error) {
         if (![403, 404].includes((error as {statusCode?: number}).statusCode ?? 0)) throw error;
         await packagePatient(req, req.query.patientId, 'quote', 'read');
     }
-    const options = await readFinancialOptions(req.tenantSchema!, String(patient.get('structureId')));
+    const options = await readFinancialOptions(req.tenantSchema!, packageSelectedStructure(req));
     return sendSuccessResponse(res, 200, {...options, methods: options.paymentMethods});
 });
 export const voidPackagePayment = asyncHandler(async (req, res) => {

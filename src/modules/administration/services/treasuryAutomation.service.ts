@@ -1,3 +1,4 @@
+import {invoiceAccessWhere} from '../../invoice/services/invoiceAccess.service.js';
 import {createHash} from 'node:crypto';
 import type {Request} from 'express';
 import {Op, Transaction} from 'sequelize';
@@ -168,7 +169,7 @@ export async function classifyTreasuryMovement(input:TreasuryClassificationInput
     const {schema,movementId,amount,direction,source,actorId}=input;
     if(await TreasuryClassification.schema(schema).findByPk(movementId,{transaction}))return;
     const choice=normalizeTreasuryClassificationChoice(input.classification);
-    const tags=choice?.tagIds??[];
+    let tags=choice?.tagIds;
     let shares:TreasuryShare[],origin='MANUAL';
     if(choice&&(choice.businessCategoryId!==undefined||choice.allocations!==undefined)){
         shares=choiceShares(amount,choice);
@@ -177,7 +178,16 @@ export async function classifyTreasuryMovement(input:TreasuryClassificationInput
         const resolved=source?await resolvedWeights(schema,source,direction,transaction,true):{weights:[{businessCategoryId:null,weight:1}],origin:'AUTOMATIC'};
         const previous=source?await previousTreasuryShares(schema,source,direction,transaction):[];
         shares=allocateTreasuryIncrement(amount,resolved.weights,previous);origin=resolved.origin;
-        if(!shares.some(item=>item.businessCategoryId)&&!tags.length)return;
+        if(!shares.some(item=>item.businessCategoryId)&&!tags?.length)return;
+    }
+    if(tags===undefined){
+        // Only an omitted selection uses category defaults; an explicit empty list opts out.
+        const categoryIds=[...new Set(shares.map(share=>share.businessCategoryId).filter((id):id is string=>!!id))];
+        const linked=categoryIds.length?await TreasuryTag.schema(schema).findAll({
+            where:{businessCategoryId:{[Op.in]:categoryIds},isActive:true},order:[['id','ASC']],transaction,lock:transaction.LOCK.UPDATE
+        }):[];
+        tags=linked.map(tag=>String(tag.get('id')));
+        if(tags.length>50)treasuryError('Seleziona al massimo 50 tag per il movimento',422);
     }
     const only=shares.length===1?shares[0].businessCategoryId:null;
     await TreasuryClassification.schema(schema).create({movementId,businessCategoryId:only,allocations:shares,origin,sourceKind:source?.kind??null,sourceId:source?.id??null,updatedByUserId:actorId},{transaction});
@@ -224,7 +234,7 @@ async function assertSourceAccess(req:Request,source:TreasurySource,transaction?
         if(!paymentScope)treasuryError('Fattura non disponibile',403);
         const paymentReq=Object.assign(Object.create(req),{access:{resource:'payment',action:'create',scope:paymentScope,userId:getUserId(req),structureId:getSelectedStructureId(req)}});
         const {default:Invoice}=await import('../../invoice/models/invoice.model.js');
-        const accessible=await Invoice.schema(req.tenantSchema!).findOne({where:{id:source.id,...patientScopeWhere(paymentReq,req.tenantSchema!,'patientID')},transaction});
+        const accessible=await Invoice.schema(req.tenantSchema!).findOne({where:{id:source.id,...invoiceAccessWhere(paymentReq,req.tenantSchema!)},transaction});
         if(!accessible)treasuryError('Fattura non disponibile',403);
     }
     return row!;
@@ -259,7 +269,9 @@ export async function previewPaymentClassification(req:Request):Promise<Row> {
     const categories=await TreasuryCategory.schema(req.tenantSchema!).findAll({where:{id:{[Op.in]:allocations.map(item=>item.businessCategoryId).filter(Boolean)}}});
     const names=new Map(categories.map(row=>[String(row.get('id')),String(row.get('name'))]));
     const sourceLabel=sources.every((item:Row)=>item.kind==='OPERATION')?'Dalle impostazioni':sources.every((item:Row)=>item.kind==='EXPENSE')?'Dalla spesa':'Dalle prestazioni';
-    return {...options,canOverride,allocations:allocations.map(item=>({...item,name:item.businessCategoryId?names.get(item.businessCategoryId)??'Categoria archiviata':'Da classificare'})),sourceLabel};
+    const tags=await TreasuryTag.schema(req.tenantSchema!).findAll({where:{isActive:true},order:[['name','ASC']]});
+    return {...options,canOverride,allocations:allocations.map(item=>({...item,name:item.businessCategoryId?names.get(item.businessCategoryId)??'Categoria archiviata':'Da classificare'})),sourceLabel,
+        tags:tags.map(tag=>({id:String(tag.get('id')),name:String(tag.get('name')),businessCategoryId:tag.get('businessCategoryId')??null,isActive:true}))};
 }
 export async function readTreasuryDefaults(req:Request):Promise<Row> {
     const kind=String(req.query.kind??'') as TreasurySourceKind;
@@ -338,7 +350,8 @@ export async function applyTreasuryHistory(req:Request):Promise<Row> {
             const proposal=await historyProposal(req,String(selected.movementId),transaction);
             if(proposal.reason){skipped.push(proposal);continue;}
             if(proposal.evidenceToken!==selected.evidenceToken)treasuryError('I dati sono cambiati: aggiorna l’anteprima',409);
-            await classifyTreasuryMovement({schema:req.tenantSchema!,movementId:proposal.movementId,amount:Number(proposal.row.amount),direction:proposal.row.direction,actorId:getUserId(req),source:proposal.source,classification:{businessCategoryId:null,allocations:proposal.allocations}},transaction);
+            // Historical proposals update categories only, never apply newly configured tag defaults.
+            await classifyTreasuryMovement({schema:req.tenantSchema!,movementId:proposal.movementId,amount:Number(proposal.row.amount),direction:proposal.row.direction,actorId:getUserId(req),source:proposal.source,classification:{businessCategoryId:null,allocations:proposal.allocations,tagIds:[]}},transaction);
             appliedIds.push(proposal.movementId);
         }
         return {appliedIds,skipped};

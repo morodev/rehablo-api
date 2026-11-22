@@ -10,10 +10,20 @@ import {listEligibleCarePackages, listAppointmentCarePackageOptions} from './pac
 
 const id=(n:number)=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
 const patientId=id(1),structureId=id(2),operatorId=id(3),secretaryId=id(4),eventTypeId=id(5),eventId=id(6);
+function matchesPatient(patient: any, where: any): boolean {
+    return Reflect.ownKeys(where).every(key => {
+        if (key === Op.or) return where[key].some((part: any) => matchesPatient(patient, part));
+        if (key === Op.and) return where[key].every((part: any) => matchesPatient(patient, part));
+        const value = where[key];
+        if (value?.[Op.contains]) return patient[key]?.some((id: string) => value[Op.contains].includes(id));
+        return patient[key] === value;
+    });
+}
 function fixture(t:TestContext) {
+    const patient = {id:patientId,structureId,userId:secretaryId,visibleStructureIds:[structureId] as string[] | null};
     const event={id:eventId,patientId,structureId,calendarId:operatorId};
     t.mock.method(Patient,'schema',((schema:string)=>{assert.equal(schema,'rehablo_test');return {
-        findOne:async({where}:any)=>where.id===patientId&&where.structureId===structureId ? {get:(field:string)=>({id:patientId,structureId,userId:secretaryId} as any)[field]}:null};}) as any);
+        findOne:async({where}:any)=>matchesPatient(patient,where) ? {get:(field:string)=>(patient as any)[field]}:null};}) as any);
     t.mock.method(AgendaEvent,'schema',(()=>({findOne:async({where}:any)=>where.id===eventId?{get:()=>event}:null,findByPk:async()=>event})) as any);
     t.mock.method(EventType,'schema',(()=>({findByPk:async()=>({linkedServiceId:id(7)})})) as any);
     t.mock.method(CarePackage,'schema',(()=>({findAll:async()=>[]})) as any);
@@ -24,10 +34,17 @@ function fixture(t:TestContext) {
         const res:any={statusCode:200,status(code:number){this.statusCode=code;return this;},json(body:any){resolve({status:this.statusCode,body});return this;}};
         listEligibleCarePackages(req,res,(error?:any)=>resolve({status:error?.statusCode??500,body:{message:error?.message}}));
     });
-    return {req,event,run};
+    return {req,event,run,patient};
 }
 it('allows a therapist to choose a package for a first own appointment for a patient created by the secretary',async t=>{
     const f=fixture(t);assert.equal((await f.run()).status,200);
+});
+it('allows choosing packages for a shared patient with another origin site without changing the operator rules', async t => {
+    const f = fixture(t);
+    f.patient.structureId = id(99); f.patient.visibleStructureIds = null;
+    assert.equal((await f.run()).status, 200);
+    f.req.query.calendarId = secretaryId;
+    assert.equal((await f.run()).status, 403);
 });
 it('allows editing the own appointment without depending on the patient record author',async t=>{
     const f=fixture(t);f.req.query.agendaEventId=eventId;assert.equal((await f.run()).status,200);
@@ -42,7 +59,7 @@ it('does not reveal eligible packages for a patient outside the selected site',a
 
 function appointmentOptionsFixture(t: TestContext) {
     const row = (data: Record<string, any>): any => ({...data, get: (key: unknown) => typeof key === 'string' ? data[key] : data});
-    const patient = {id: patientId, structureId, userId: secretaryId};
+    const patient = {id: patientId, structureId, userId: secretaryId, visibleStructureIds: [structureId] as string[] | null};
     const event: any = {id: eventId, patientId, structureId, calendarId: operatorId, status: 'CONFIRMED'};
     const packages = [{id: id(10), patientId, structureId, templateId: id(11), serviceId: id(7), serviceName: 'Fisioterapia',
         name: 'Pacchetto', purchasedUnits: 10, remainingUnits: 5, status: 'ACTIVE', purchasedAt: '2025-01-01', expiresAt: null},
@@ -51,7 +68,7 @@ function appointmentOptionsFixture(t: TestContext) {
     let allowLegacy = false;
     t.mock.method(Patient, 'schema', (() => ({findOne: async ({where}: any) => {
         if (where[Op.and]) {legacyLookups.push(where); return allowLegacy ? row(patient) : null;}
-        return where.id === patientId && where.structureId === patient.structureId ? row(patient) : null;
+        return matchesPatient(patient,where) ? row(patient) : null;
     }})) as any);
     t.mock.method(AgendaEvent, 'schema', (() => ({findOne: async ({where}: any) => {
         const target = where[Op.and][0]; return target.id === event.id && target.structureId === event.structureId

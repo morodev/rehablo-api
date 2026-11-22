@@ -166,7 +166,8 @@ describe('treasury readable list and filters', () => {
         assert.equal(row.documentAccessible, false);
         const sql = generator.selectQuery(Invoice.schema(schema).getTableName?.() ?? 'invoices',
             { where: f.queries.invoices[0].where });
-        assert.match(sql, /SELECT "id" FROM.*patients.*structureId/);
+        assert.match(sql, /"invoices"\."structureId" =/);
+        assert.doesNotMatch(sql, /SELECT "id" FROM.*patients/);
         assert.ok(sql.includes(structureId));
     });
     it('preserves own invoice scope even when treasury is tenant-wide', async t => {

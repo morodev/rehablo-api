@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {after, beforeEach, describe, it} from 'node:test';
+import {sequelize} from '../../../config/database.js';
 import {Structure, StructureUser} from '../../auth/models/index.js';
 import EventType from '../../agenda/models/eventType.model.js';
 import EventTypeStructure from '../../agenda/models/eventTypeStructure.model.js';
@@ -11,7 +12,7 @@ const eventTypeId = '00000000-0000-4000-8000-000000000002';
 const structureId = '00000000-0000-4000-8000-000000000003';
 const schema = 'rehablo_test';
 const originals = {patient: Patient.schema, eventType: EventType.schema, mappings: EventTypeStructure.schema,
-    structure: Structure.findOne, assignment: StructureUser.findOne};
+    structure: Structure.findOne, assignment: StructureUser.findOne, transaction: sequelize.transaction};
 let writes: Record<string, unknown>[];
 let patient: any;
 let patientExists: boolean;
@@ -34,6 +35,7 @@ function invoke(handler: any, body: any) {
 
 describe('patient preference saved with anagraphic data', {concurrency: false}, () => {
     beforeEach(() => {
+        (sequelize as any).transaction = async (work: any) => work({});
         writes = []; lookups = 0; mappings = [];
         patientExists = eventTypeExists = available = true; restricted = false;
         patient = {id: patientId, structureId, name: 'Mario', defaultEventTypeId: eventTypeId,
@@ -61,6 +63,7 @@ describe('patient preference saved with anagraphic data', {concurrency: false}, 
     });
 
     after(() => {
+        (sequelize as any).transaction = originals.transaction;
         (Patient as any).schema = originals.patient;
         (EventType as any).schema = originals.eventType;
         (EventTypeStructure as any).schema = originals.mappings;

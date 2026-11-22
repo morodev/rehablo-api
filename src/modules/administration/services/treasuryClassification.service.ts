@@ -20,7 +20,7 @@ const id = (value: unknown, label: string): string => {
 };
 export function taxonomyValue(value: unknown, category: boolean, creating: boolean): Row {
     if (!value || typeof value !== 'object' || Array.isArray(value)) treasuryError('Dati non validi', 422);
-    const source = value as Row, allowed = category ? ['name', 'direction', 'color', 'isActive'] : ['name', 'isActive'];
+    const source = value as Row, allowed = category ? ['name', 'direction', 'color', 'isActive'] : ['name', 'isActive', 'businessCategoryId'];
     if (Object.keys(source).some(key => !allowed.includes(key))) treasuryError('Campo non modificabile', 422);
     const result: Row = {};
     if (creating || source.name !== undefined) {
@@ -41,6 +41,9 @@ export function taxonomyValue(value: unknown, category: boolean, creating: boole
     if (source.isActive !== undefined) {
         if (typeof source.isActive !== 'boolean') treasuryError('Stato non valido', 422);
         result.isActive = source.isActive;
+    }
+    if (!category && source.businessCategoryId !== undefined) {
+        result.businessCategoryId = source.businessCategoryId === null ? null : id(source.businessCategoryId, 'Categoria');
     }
     return result;
 }
@@ -79,7 +82,7 @@ export function classificationEditable(req: Request, row: Row): boolean {
         && (scope !== 'own' || row.createdByUserId === getUserId(req));
 }
 export const taxonomyDto = (row: Row, movementCount = 0): Row => ({id: String(row.id), name: row.name,
-    ...(row.direction ? {direction: row.direction, color: row.color} : {}), isActive: row.isActive !== false, movementCount});
+    ...(row.direction ? {direction: row.direction, color: row.color} : {businessCategoryId: row.businessCategoryId ?? null}), isActive: row.isActive !== false, movementCount});
 
 /** Reversals inherit their original's classification, including when their dates differ. */
 export async function decorateTreasuryClassification(req: Request, rows: Row[], transaction?: Transaction): Promise<Row[]> {
@@ -143,8 +146,17 @@ export async function saveTaxonomy(req: Request, category: boolean): Promise<Row
     const model = category ? TreasuryCategory : TreasuryTag;
     try {
         return await sequelize.transaction(async transaction => {
+            // Keep the category-before-tag lock order used by movement classification.
+            const selectedCategory = !category && value.businessCategoryId
+                ? await TreasuryCategory.schema(schema).findByPk(value.businessCategoryId, {transaction, lock: transaction.LOCK.UPDATE}) : null;
             const current = req.params.id ? await model.schema(schema).findByPk(id(req.params.id, 'Voce'), {transaction, lock: transaction.LOCK.UPDATE}) : null;
             if (req.params.id && !current) treasuryError('Voce non disponibile', 404);
+            if (!category && value.businessCategoryId) {
+                // The category lock serializes new links with archiving. Existing links remain editable.
+                if (!selectedCategory || (selectedCategory.get('isActive') === false && current?.get('businessCategoryId') !== value.businessCategoryId)) {
+                    treasuryError('Categoria non disponibile per questo tag', 422);
+                }
+            }
             if (current && category && value.direction && value.direction !== current.get('direction')) {
                 const categoryId=current.get('id');
                 if (await TreasuryClassification.schema(schema).count({where: {[Op.or]: [{businessCategoryId:categoryId},{allocations:{[Op.contains]:[{businessCategoryId:categoryId}]}}]}, transaction})

@@ -2,14 +2,15 @@ import { Request, Response } from 'express';
 import { sequelize } from '../../../config/database.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
-import { getUserId, patientScopeWhere } from '../../../middleware/rbac.js';
+import {getUserId,patientResourceScopeWhere} from '../../../middleware/rbac.js';
+import {Op} from 'sequelize';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import { ProtocolInstance, ProtocolPhaseInstance } from '../models/index.js';
 import Patient from '../../patients/models/patient.model.js';
 import { ProtocolTemplate, ProtocolPhaseTemplate, ProtocolTemplateExercise, Exercise } from '../models/catalog/index.js';
 
 function protocolScopeWhere(req: Request, schema: string): Record<string, unknown> {
-    if (req.access?.scope === 'own') return { userId: getUserId(req) };
-    return patientScopeWhere(req, schema);
+    return patientResourceScopeWhere(req, schema);
 }
 
 /**
@@ -26,7 +27,7 @@ export const assignProtocol = asyncHandler(async (req: Request, res: Response) =
         const patient = await Patient.schema(schema).findOne({
             where: {
                 id: patientId,
-                structureId: req.access?.structureId ?? null,
+                ...patientVisibilityWhere(req.access?.structureId),
                 archivedAt: null
             }, transaction
         });
@@ -76,11 +77,10 @@ export const findAllProtocolInstances = asyncHandler(async (req: Request, res: R
     const { patientId, status } = req.query;
 
     const instances = await ProtocolInstance.schema(schema).findAll({
-        where: {
+        where: {[Op.and]: [{
             ...(patientId ? { patientId: patientId as string } : {}),
             ...(status ? { status: status as string } : {}),
-            ...protocolScopeWhere(req, schema)
-        },
+        }, protocolScopeWhere(req, schema)]},
         include: [{ model: ProtocolTemplate, required: false }],
         order: [['startDate', 'DESC']]
     });
@@ -112,6 +112,16 @@ export const findOneProtocolInstance = asyncHandler(async (req: Request, res: Re
 export const updateProtocolInstance = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
     const id = req.params.protocolInstanceId;
+
+    const protectedFields = ['id', 'patientId', 'userId', 'protocolTemplateId'];
+    if (protectedFields.some(field => Object.prototype.hasOwnProperty.call(req.body ?? {}, field))) {
+        const existing = await ProtocolInstance.schema(schema).findOne({where: {id, ...protocolScopeWhere(req, schema)}});
+        if (!existing) return sendErrorResponse(res, 404, 'Impossibile aggiornare il protocollo assegnato');
+        if (protectedFields.some(field => Object.prototype.hasOwnProperty.call(req.body ?? {}, field)
+            && String(req.body[field] ?? '') !== String(existing.get(field) ?? ''))) {
+            return sendErrorResponse(res, 400, 'I collegamenti e l\'autore del protocollo non sono modificabili');
+        }
+    }
 
     const payload = Object.fromEntries(
         ['startDate', 'endDate', 'status', 'notes']

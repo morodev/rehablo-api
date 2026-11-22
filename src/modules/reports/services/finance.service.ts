@@ -1,3 +1,4 @@
+import {invoiceAccessWhere} from '../../invoice/services/invoiceAccess.service.js';
 import {SUMMARY_EVENT_ATTRIBUTES, SUMMARY_PACKAGE_ATTRIBUTES} from './financialSummaryRead.service.js';
 import { Request } from 'express';
 import { Op, Transaction } from 'sequelize';
@@ -92,7 +93,7 @@ export function invoiceMatchesContext(events: Array<Record<string, any>>, query:
 export function financeReadWhere(req: Request, query: FinanceQuery, scope: ReportScope | undefined = (req as any).reportScope) {
     const schema = req.tenantSchema!;
     const eventWhere: Record<string | symbol, any> = scope ? reportStructureWhere(scope) : { ...patientScopeWhere(req, schema, 'patientId') };
-    const invoiceWhere: Record<string | symbol, any> = scope ? reportStructureWhere(scope) : { ...patientScopeWhere(req, schema, 'patientID') };
+    const invoiceWhere: Record<string | symbol, any> = scope ? reportStructureWhere(scope) : { ...invoiceAccessWhere(req, schema) };
     if (!scope && query.structureId) { eventWhere.structureId = query.structureId; invoiceWhere.structureId = query.structureId; }
     if (req.query?.patientId) {
         if (typeof req.query.patientId !== 'string') throw new AnalyticsQueryError('Paziente non valido');

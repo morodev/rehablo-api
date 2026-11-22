@@ -6,6 +6,7 @@ import AgendaEvent from '../models/agendaEvent.model.js';
 import AgendaEventException from '../models/agendaEventException.model.js';
 import AppointmentReminderDelivery from '../models/appointmentReminderDelivery.model.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Structure from '../../auth/models/structure.model.js';
 import {
     AppointmentReminderChannel, AppointmentReminderError, AppointmentReminderReference, AppointmentReminderSummary,
@@ -36,7 +37,8 @@ async function loadContext(req: Request, transaction?: Transaction): Promise<Con
     const event = plain(record);
     const patientId = event.patientId ?? event.patient?.id;
     const [patient, exceptions] = await Promise.all([
-        UUID.test(patientId ?? '') ? Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, archivedAt: null}, transaction}) : null,
+        UUID.test(patientId ?? '') ? Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, archivedAt: null,
+            ...patientVisibilityWhere(event.structureId)}, transaction}) : null,
         event.recurrence ? AgendaEventException.schema(req.tenantSchema!).findAll({where: {eventId}, transaction}) : []
     ]);
     return {record, event, patient: patient ? plain(patient) : null,
@@ -87,7 +89,8 @@ export async function appointmentReminderSummaries(req: Request): Promise<Appoin
     const events = records.map(plain);
     const patientIds = [...new Set(events.map(event => event.patientId ?? event.patient?.id).filter(id => UUID.test(id ?? '')))];
     const [patients, exceptions, deliveries] = await Promise.all([
-        patientIds.length ? Patient.schema(req.tenantSchema!).findAll({where: {id: {[Op.in]: patientIds}, archivedAt: null}}) : [],
+        patientIds.length ? Patient.schema(req.tenantSchema!).findAll({where: {id: {[Op.in]: patientIds}, archivedAt: null,
+            ...patientVisibilityWhere(getSelectedStructureId(req))}}) : [],
         AgendaEventException.schema(req.tenantSchema!).findAll({where: {eventId: {[Op.in]: eventIds}}}),
         AppointmentReminderDelivery.schema(req.tenantSchema!).findAll({where: {agendaEventId: {[Op.in]: events.map(item => item.id)}}})
     ]);

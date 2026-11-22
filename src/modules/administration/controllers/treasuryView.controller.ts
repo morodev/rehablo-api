@@ -1,3 +1,4 @@
+import {invoiceAccessWhere, invoicePatientWhere} from '../../invoice/services/invoiceAccess.service.js';
 import { Request } from 'express';
 import { literal, Model, ModelStatic, Op } from 'sequelize';
 import { getCurrentTenantId } from '../../../middleware/auth.js';
@@ -134,7 +135,7 @@ export const listTreasuryMovements = asyncHandler(async (req, res) => {
     const expenseReq = relatedRequest(req, 'expense');
     const invoiceScope = invoiceReq ? { [Op.and]: [
         scope,
-        patientScopeWhere(invoiceReq, schema, 'patientID'),
+        invoiceAccessWhere(invoiceReq, schema),
         invoiceReq.access?.scope === 'structure' ? scopeWhere(invoiceReq, { structureField: 'structureId' }) : {}
     ] } : {};
     const expenseScope = expenseReq ? { [Op.and]: [
@@ -157,7 +158,7 @@ export const listTreasuryMovements = asyncHandler(async (req, res) => {
     ]);
     const [patients, suppliers, purchases] = await Promise.all([
         invoiceReq ? entities(Patient, schema, [...invoices.values()].map(row => row.patientID),
-            patientScopeWhere(invoiceReq, schema, 'id'), ['id', 'name', 'surname']) : Promise.resolve(new Map<string, Plain>()),
+            invoicePatientWhere(invoiceReq), ['id', 'name', 'surname']) : Promise.resolve(new Map<string, Plain>()),
         entities(Supplier, schema, [...expenses.values()].map(row => row.supplierId), {}, ['id', 'businessName']),
         entities(PurchaseDocument, schema, [...expenses.values()].map(row => row.purchaseDocumentId), expenseReq?.access?.scope === 'own' ? { [Op.and]: literal('1=0') } : expenseScope,
             ['id', 'number', 'documentDate'])

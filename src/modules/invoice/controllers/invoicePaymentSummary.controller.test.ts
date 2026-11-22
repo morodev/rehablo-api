@@ -37,7 +37,7 @@ it('uses two batch reads, the same detail authorization and live balances includ
     t.mock.method(Invoice, 'schema', (() => ({findAll: async (options: any) => {
         assert.equal(readOnlySet, true);
         invoiceReads++; assert.equal(options.transaction, transaction);
-        assert.deepEqual(options.where[Op.and][1], patientScopeWhere(req, req.tenantSchema, 'patientID'));
+        assert.deepEqual(options.where[Op.and][1], {structureId: id(99)});
         assert.deepEqual(options.where[Op.and][0].id[Op.in], [id(1), id(2), id(3)]);
         return [record({id: id(1), invoiceTotal: '100.00', invoiceNet: '80.00', status: 'unpaid'}),
             record({id: id(2), invoiceTotal: '50.00', status: 'paid'})];

@@ -39,6 +39,7 @@ function matches(row: any, where: any): boolean {
         const actual = row.get(key);
         if (Array.isArray(value)) return value.includes(actual);
         if (value && typeof value === 'object') {
+            if (value[Op.contains]) return Array.isArray(actual) && value[Op.contains].every((id: string) => actual.includes(id));
             if (value[Op.in]) return Array.isArray(value[Op.in]) ? value[Op.in].includes(actual) : true;
             if (Reflect.ownKeys(value).includes(Op.ne)) return actual !== value[Op.ne] && !(actual == null && value[Op.ne] == null);
             return true;
@@ -69,7 +70,7 @@ function fixture(t: TestContext) {
     const packages = install(CarePackage), events = install(AgendaEvent), invoices = install(Invoice), lines = install(InvoiceService), ledger = install(TreasuryMovement);
     const quotes = install(Quote);
     install(PackageConsumption); install(InvoiceProduct); install(InvoiceAgendaEvent); install(ServiceStructure); install(ProductStructure); install(Product); install(FinancialOperation);
-    install(Patient, [record({id: patientId, name: 'Mario', surname: 'Rossi', structureId})]);
+    const patients = install(Patient, [record({id: patientId, name: 'Mario', surname: 'Rossi', structureId, visibleStructureIds: null})]);
     const services = install(Service, [record({id: serviceId, name: 'Fisioterapia', sellingPrice: 70, productVat: 'N4', isActive: true, availabilityMode: 'ALL'})]);
     const accounts = install(FinancialAccount, [record({id: accountId, name: 'Cassa', currency: 'EUR', type: 'CASH', structureId, isActive: true})]);
     install(PaymentMethod, [record({id: methodId, label: 'Contanti', isActive: true})]);
@@ -111,7 +112,7 @@ function fixture(t: TestContext) {
             }
         }); tail = task.then(() => undefined, () => undefined); return task;
     }) as any);
-    return {templates, packages, events, payments, ledger, invoices, lines, services, quotes, packagePages, accounts};
+    return {templates, packages, events, payments, ledger, invoices, lines, services, quotes, packagePages, accounts, patients};
 }
 function request(body: object, params: object = {}, key = 'purchase-operation-001'): any {
     return {tenantSchema: schema, body, params, query: {}, header: () => key,
@@ -124,6 +125,31 @@ function run(handler: any, req: any): Promise<{status: number; data: any; messag
         handler(req, res, (error: any) => resolve({status: error?.statusCode ?? 500, data: null, message: error?.message}));});
 }
 const receipt = (amount: number) => ({amount, accountId, paymentMethodId: methodId, paidAt: '2026-01-01'});
+
+it('sells a shared patient package in the active site without moving the patient origin or exposing other-site packages', async t => {
+    const f = fixture(t);
+    f.patients[0].structureId = id(99);
+    const purchase = await run(createCarePackage, request({templateId, patientId, payment: receipt(100)}));
+    assert.equal(purchase.status, 201, purchase.message);
+    assert.equal(f.packages[0].structureId, structureId);
+    assert.equal(f.patients[0].structureId, id(99));
+    assert.equal(f.ledger[0].structureId, structureId);
+    const other = record({...values(f.packages[0]), id: id(98), structureId: id(99)});
+    f.packages.push(other);
+    assert.equal((await run(getCarePackage, request({}, {id: other.id}))).status, 404);
+    const where: any = packagePatientWhere(request({}));
+    assert.equal(where[Op.and][1].structureId, structureId);
+    assert.match(where[Op.and][0].patientId[Op.in].val, /visibleStructureIds/);
+});
+
+it('refuses selling a new package when the patient is restricted away from the active site', async t => {
+    const f = fixture(t);
+    f.patients[0].visibleStructureIds = [id(99)];
+    const purchase = await run(createCarePackage, request({templateId, patientId, payment: receipt(100)}));
+    assert.equal(purchase.status, 404);
+    assert.equal(f.packages.length, 0);
+    assert.equal(f.ledger.length, 0);
+});
 const quotedPackage = (overrides: Record<string, any> = {}) => record({id: id(20), patientId, structureId, templateId: null,
     quoteId: id(50), name: 'Percorso concordato', purchasedUnits: 10, remainingUnits: 8, totalPrice: 500,
     status: 'ACTIVE', createdAt: '2025-12-01T10:00:00.000Z', invoiceId: null,

@@ -16,7 +16,7 @@ import {createRecord,updateRecord,recordCommand,withClinicalOperation,updateTemp
 const userId=randomUUID(),patientId=randomUUID(),structureId=randomUUID(),pathId=randomUUID(),evaluationId=randomUUID(),programId=randomUUID(),itemId=randomUUID();
 function row(data:any):any{return Object.assign(data,{get(key:any){return typeof key==='string'?this[key]:Object.fromEntries(Object.entries(this).filter(([,v])=>typeof v!=='function'));},async update(values:any){Object.assign(this,values);return this;}});}
 function fixture(t:any,options:any={}){
- const req={tenantSchema:'rehablo_11111111111141118111111111111111',user:{id:userId,tid:userId,sid:structureId,actor:'staff',role:'THERAPIST'}} as Request;
+ const req={tenantSchema:'rehablo_11111111111141118111111111111111',user:{id:userId,tid:userId,sid:options.activeSite??structureId,actor:'staff',role:'THERAPIST'}} as Request;
  const transaction={LOCK:{SHARE:'SHARE',UPDATE:'UPDATE'}};
  const path=row({id:pathId,patientId,structureId,ownerUserId:userId,title:'Percorso',kind:'REHAB',status:'ACTIVE',version:1});
  const evaluation=row({id:evaluationId,carePathId:pathId,patientId,structureId,userId,status:options.completed?'COMPLETED':'DRAFT',createdAt:options.old?new Date(2000,0,1):new Date()});
@@ -90,6 +90,16 @@ test('published templates cannot be rewritten through archive and command replay
 test('program revision creates a new draft without changing the confirmed source',async t=>{
  const f=fixture(t);const revision:any=await recordCommand(f.req,programId,'PROGRAM','revise',{operationId:randomUUID(),expectedVersion:2});
  assert.notEqual(revision.id,programId);assert.equal(revision.parentId,programId);assert.equal(revision.status,'DRAFT');assert.equal(f.program.status,'CONFIRMED');assert.equal(f.program.version,2);
+});
+
+test('cross-site clinical writes and revisions use the active site while preserving existing provenance',async t=>{
+ const activeSite=randomUUID();const f=fixture(t,{activeSite});
+ const created:any=await createRecord(f.req,pathId,'FINDING',{operationId:randomUUID(),title:'Dolore',evaluationId,data:{code:'pain',source:'PATIENT',collectionState:'NOT_COLLECTED',side:'UNKNOWN'}});
+ assert.equal(created.structureId,activeSite);assert.equal(f.evaluation.structureId,structureId);
+ const revision:any=await recordCommand(f.req,programId,'PROGRAM','revise',{operationId:randomUUID(),expectedVersion:2});
+ assert.equal(revision.structureId,activeSite);assert.equal(f.program.structureId,structureId);
+ const updated:any=await updateRecord(f.req,created.id,'FINDING',{expectedVersion:1,title:'Dolore aggiornato'});
+ assert.equal(updated.structureId,activeSite);assert.equal(f.program.authorUserId,userId);
 });
 
 test('cancelling a draft finding retains but withdraws its generated quantitative observation',async t=>{

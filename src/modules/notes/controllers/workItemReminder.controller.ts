@@ -5,6 +5,7 @@ import {asyncHandler} from '../../../utils/asyncHandler.js';
 import {sendErrorResponse, sendSuccessResponse} from '../../../utils/response.js';
 import {textSearchWhere} from '../../../utils/search.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Reminder, {ReminderPriority, ReminderStatus} from '../models/reminder.model.js';
 import ReminderAlertState from '../models/reminderAlertState.model.js';
 import {enqueueSnoozedExternalAlert} from '../services/reminderExternalDelivery.service.js';
@@ -33,7 +34,7 @@ function parseDate(value: unknown): Date | null {
 async function assertPatientVisible(req: Request, res: Response, patientId?: string | null): Promise<boolean> {
     if (!patientId) return true;
     const patient = await Patient.schema(req.tenantSchema!).findOne({
-        where: {id: patientId, structureId: req.access?.structureId ?? null, archivedAt: null}
+        where: {id: patientId, ...patientVisibilityWhere(req.access?.structureId), archivedAt: null}
     });
     if (patient) return true;
     sendErrorResponse(res, 404, 'Paziente non trovato');

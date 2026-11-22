@@ -357,17 +357,18 @@ describe('invoice receipt controller and treasury hook', () => {
         assert.equal((await run(createPayment,f.req)).status,200);
         assert.equal(f.payments.length,1);assert.equal(f.movements.length,1);assert.equal(f.operations.length,1);
     });
-    it('keeps the patient restriction in actual SQL for structure and own permission scopes', async t => {
+    it('uses the document site for structure access and retains patient authorship for own access', async t => {
         const f = fixture(t);
         f.req.access.scope = 'structure';
         await run(createPayment, f.req);
         const sql = generator.selectQuery({ tableName: 'invoices', schema }, { where: f.invoiceWhere[0] });
-        assert.match(sql, /SELECT "id" FROM "rehablo_[a-f0-9]+"."patients" WHERE "structureId"/);
+        assert.ok(sql.includes(`"structureId" = '${structureId}'`));
+        assert.doesNotMatch(sql, /FROM .*\."patients"/);
         f.req.access.scope = 'own';
         await run(createPayment, f.req);
         const ownSql = generator.selectQuery({ tableName: 'invoices', schema }, { where: f.invoiceWhere.at(-1) });
         assert.match(ownSql, /WHERE "userId" =/);
-        assert.ok(f.invoiceWhere[0].patientID[Op.in]);
+        assert.ok(f.invoiceWhere.at(-1).patientID[Op.in]);
     });
 });
 

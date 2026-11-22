@@ -5,6 +5,7 @@ import {getGrantedPermissions, getSelectedStructureId} from '../../../middleware
 import {Action, Resource, resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import {Structure, Tenant} from '../../auth/models/index.js';
 import Patient from '../models/patient.model.js';
+import {patientVisibilityWhere, patientVisibleInStructure} from '../utils/patientVisibility.js';
 import {CarePackage, PatientCredit} from '../../administration/models/index.js';
 import {packagePatient, packageSelectedStructure, packageUuid} from '../../administration/services/carePackage.service.js';
 import {treasuryError} from '../../administration/services/treasuryValidation.service.js';
@@ -46,7 +47,7 @@ export async function resolvePatientCoverageContext(req: Request, transaction?: 
     if (!await Structure.findOne({where: {id: structureId, tenantId: getCurrentTenantId(req)}, transaction})) {
         treasuryError('Sede non disponibile', 404);
     }
-    const model = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, structureId}, transaction});
+    const model = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, ...patientVisibilityWhere(structureId)}, transaction});
     if (!model) treasuryError('Paziente non disponibile nella sede', 404);
     return {patientId, structureId, patient: model!.get({plain: true})};
 }
@@ -58,7 +59,7 @@ export async function patientCoveragePosition(req: Request, context: CoverageCon
         catalog: null, legacy: null, credits: null, packagesSummary: null, creditsSummary: null, errors: {}};
     const enabled = options.administrationEnabled ?? ((await Tenant.findByPk(getCurrentTenantId(req),
         {attributes: ['featureFlags'], transaction: options.transaction}))?.get('featureFlags') as {administration?: boolean} | undefined)?.administration === true;
-    if (!enabled || getSelectedStructureId(req) !== context.structureId || context.patient.structureId !== context.structureId) return result;
+    if (!enabled || getSelectedStructureId(req) !== context.structureId || !patientVisibleInStructure(context.patient, context.structureId)) return result;
     const schema = req.tenantSchema!, transaction = options.transaction;
     const unavailable = (domain: Domain) => {result.errors[domain] = ({catalog: 'Non è stato possibile caricare i pacchetti.',
         legacy: 'Non è stato possibile caricare questi pacchetti.', credits: 'Non è stato possibile caricare i crediti.'})[domain];};
@@ -66,7 +67,7 @@ export async function patientCoveragePosition(req: Request, context: CoverageCon
         if (!grantedScope(req, resource, 'read')) return false;
         try {
             const patient = await packagePatient(req, context.patientId, resource, 'read', transaction);
-            return patient.get('id') === context.patientId && patient.get('structureId') === context.structureId;
+            return patient.get('id') === context.patientId && patientVisibleInStructure(patient, context.structureId);
         } catch (error) {
             if ([403, 404].includes((error as {statusCode?: number}).statusCode ?? 0)) return false;
             throw error;

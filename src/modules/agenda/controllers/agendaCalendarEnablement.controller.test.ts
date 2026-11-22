@@ -25,6 +25,9 @@ function run(handler: typeof saveAgendaEvent, req: any): Promise<{status: number
     });
 }
 function fixture(t: TestContext) {
+    const patient: any = {id: patientId, structureId, visibleStructureIds: null,
+        name: 'Anna', surname: 'Test', emails: [], phoneNumbers: [], fiscalCode: null};
+    const patientQueries: any[] = [];
     const assignments: any[] = [{userId: operatorId, structureId, calendarEnabled: false},
         {userId: operatorId, structureId: otherStructure, calendarEnabled: true}];
     const current: any = {id: eventId, calendarId: operatorId, structureId,
@@ -51,8 +54,7 @@ function fixture(t: TestContext) {
     })) as any);
     t.mock.method(AgendaEventException, 'schema', (() => ({findAll: async () => exceptionRows.map(record),
         create: async (values: any) => exceptionRows.push(values)})) as any);
-    t.mock.method(Patient, 'schema', (() => ({findOne: async () => record({id: patientId, structureId,
-        name: 'Anna', surname: 'Test', emails: [], phoneNumbers: [], fiscalCode: null}),
+    t.mock.method(Patient, 'schema', (() => ({findOne: async (options: any) => {patientQueries.push(options); return record(patient);},
         findByPk: async () => record({emailNotificationsConsent: false})
     })) as any);
     t.mock.method(TimeOffRequest, 'schema', (() => ({findOne: async () => null})) as any);
@@ -69,8 +71,42 @@ function fixture(t: TestContext) {
         access: {scope: 'structure', structureId, userId: id(7)}, body: {}, params: {}, query: {}};
     const newEvent = {calendarId: operatorId, start: '2035-01-02T09:00:00.000Z', end: '2035-01-02T09:30:00.000Z',
         title: 'Seduta', status: 'CONFIRMED', patient: {id: patientId}};
-    return {req, assignments, current, newEvent, created, updated, exceptionRows, trace, transactionContext};
+    return {req, assignments, current, newEvent, created, updated, exceptionRows, trace, transactionContext, patient, patientQueries};
 }
+
+it('an appointment accepts a patient shared with this site regardless of the registration site', async t => {
+    const f = fixture(t); f.assignments[0].calendarEnabled = true;
+    f.patient.structureId = otherStructure;
+    f.req.body = {agendaEvent: f.newEvent};
+    assert.equal((await run(saveAgendaEvent, f.req)).status, 201);
+    assert.equal(f.created[0].structureId, structureId);
+    assert.equal(f.created[0].patientId, patientId);
+    const sql = (sequelize.getQueryInterface().queryGenerator as any).selectQuery('patients', {where: f.patientQueries[0].where});
+    assert.match(sql, /visibleStructureIds/);
+    assert.doesNotMatch(sql, /"structureId"\s*=/);
+});
+
+it('editing an appointment cannot transfer it by submitting another site', async t => {
+    const f = fixture(t);
+    f.req.body = {id: eventId, event: {description: 'Aggiornamento', structureId: otherStructure}};
+    assert.equal((await run(updateAgendaEvent, f.req)).status, 200);
+    assert.equal(f.current.structureId, structureId);
+    assert.equal(f.current.description, 'Aggiornamento');
+});
+
+it('site filtering does not remove the operator absence conflict from another site', async t => {
+    const f = fixture(t); f.assignments[0].calendarEnabled = true;
+    const absenceQueries: any[] = [];
+    t.mock.method(TimeOffRequest, 'schema', (() => ({findOne: async (options: any) => {
+        absenceQueries.push(options.where);
+        return {structureId: otherStructure, userId: operatorId, start: f.newEvent.start, end: f.newEvent.end};
+    }})) as any);
+    f.req.body = {agendaEvent: f.newEvent};
+    assert.equal((await run(saveAgendaEvent, f.req)).status, 409);
+    assert.equal(f.created.length, 0);
+    assert.equal(absenceQueries[0].userId, operatorId);
+    assert.equal(absenceQueries[0].structureId, undefined);
+});
 
 it('create refuses an active account whose calendar is disabled in the current premise', async t => {
     const f = fixture(t); f.req.body = {agendaEvent: f.newEvent};

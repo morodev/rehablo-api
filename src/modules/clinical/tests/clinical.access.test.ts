@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {Request} from 'express';
+import {Op} from 'sequelize';
 import Tenant from '../../auth/models/tenant.model.js';
 import TenantUser from '../../auth/models/tenantUser.model.js';
 import StructureUser from '../../auth/models/structureUser.model.js';
@@ -12,21 +13,39 @@ import {loadClinicalPath,loadClinicalRecord,getClinicalCapabilities,assertClinic
 const id='11111111-1111-4111-8111-111111111111',patientId='22222222-2222-4222-8222-222222222222',structureId='33333333-3333-4333-8333-333333333333';
 function row(data:any){return {...data,get(key:any){return typeof key==='string'?this[key]:data;}};}
 function fixture(t:any,options:any={}){
- const req={tenantSchema:'rehablo_111111111111411181111111111111',user:{id,tid:id,sid:structureId,actor:'staff',role:'THERAPIST',tenants:[{id}]}} as Request;
+ const activeSite=options.activeSite??structureId;
+ const req={tenantSchema:'rehablo_111111111111411181111111111111',user:{id,tid:id,sid:activeSite,actor:'staff',role:'THERAPIST',tenants:[{id}]}} as Request;
  const path=row({id,patientId,structureId,ownerUserId:options.owner??id,title:'Percorso',kind:'REHAB',status:options.status??'ACTIVE',version:1});
  t.mock.method(TenantUser,'findOne',async()=>options.revokedTenant?null:row({role:options.role??'THERAPIST',deactivatedAt:null}));
  t.mock.method(StructureUser,'findOne',async()=>options.missingStructure?null:row({role:null}));
  t.mock.method(User,'findByPk',async()=>row({isActive:true,deactivatedAt:null}));
  t.mock.method(Tenant,'findByPk',async()=>row({featureFlags:{clinical:{enabled:options.enabled??false,medicalEnabled:false,trainingEnabled:false}}}));
- t.mock.method(CarePath,'schema',()=>({findOne:async({where}:any)=>where.structureId===structureId?path:null}));
+ t.mock.method(CarePath,'schema',()=>({findOne:async({where}:any)=>where.id===id?path:null}));
  t.mock.method(CarePathMember,'schema',()=>({findOne:async()=>options.revokedPath?null:row({level:options.level??'CLINICAL',revokedAt:null})}));
- t.mock.method(Patient,'schema',()=>({findOne:async({where}:any)=>where.id===patientId&&where.structureId===structureId?row({id:patientId}):null}));
+ t.mock.method(Patient,'schema',()=>({findOne:async({where}:any)=>where.id===patientId&&where[Op.or]?.[1]?.visibleStructureIds?.[Op.contains]?.includes(activeSite)
+  &&(!options.visibleSites||options.visibleSites.includes(activeSite))?row({id:patientId,visibleStructureIds:options.visibleSites??null}):null}));
  return {req,path};
 }
 test('disabled feature keeps authorized historical reads but prevents writes',async t=>{
  const {req}=fixture(t);const access=await loadClinicalPath(req,id);assert.equal(access.level,'CLINICAL');
  await assert.rejects(assertClinicalWrite(req,access),(e:any)=>e.code==='FEATURE_DISABLED');
  assert.equal((await getClinicalCapabilities(req)).enabled,false);
+});
+
+test('shared patient chart is readable in another assigned site without moving the path origin',async t=>{
+ const other='44444444-4444-4444-8444-444444444444';const {req,path}=fixture(t,{activeSite:other});
+ const access=await loadClinicalPath(req,id);assert.equal(access.path.structureId,structureId);assert.equal(access.structureId,other);
+ assert.equal(path.structureId,structureId);assert.equal(access.level,'CLINICAL');
+});
+
+test('restricted patient blocks the direct path ID even for its owner in another site',async t=>{
+ const {req}=fixture(t,{role:'OWNER',activeSite:'44444444-4444-4444-8444-444444444444',visibleSites:[structureId]});
+ await assert.rejects(loadClinicalPath(req,id),(e:any)=>e.statusCode===404);
+});
+
+test('shared patient does not grant membership in a clinical team from another site',async t=>{
+ const {req}=fixture(t,{activeSite:'44444444-4444-4444-8444-444444444444',revokedPath:true});
+ await assert.rejects(loadClinicalPath(req,id),(e:any)=>e.statusCode===404);
 });
 test('revoked path membership blocks owner access too',async t=>{
  const {req}=fixture(t,{revokedPath:true});await assert.rejects(loadClinicalPath(req,id),(e:any)=>e.statusCode===404);

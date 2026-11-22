@@ -1,3 +1,4 @@
+import {invoiceAccessWhere} from '../services/invoiceAccess.service.js';
 import { Request, Response } from 'express';
 import { InvoicePaymentCreateOptions } from '../../administration/services/invoicePaymentTreasury.service.js';
 import { nullableTreasuryUuid, treasuryError, validateTreasuryAccount, validateTreasuryMethod } from '../../administration/services/treasuryValidation.service.js';
@@ -35,7 +36,7 @@ async function findScopedInvoice(req: Request) {
     return Invoice.schema(req.tenantSchema!).findOne({
         where: {
             id: req.params.invoiceId,
-            ...patientScopeWhere(req, req.tenantSchema!, 'patientID')
+            ...invoiceAccessWhere(req, req.tenantSchema!)
         }
     });
 }
@@ -84,7 +85,7 @@ export const createPayment = asyncHandler(async (req: Request, res: Response) =>
         const invoice = await Invoice.schema(schema).findOne({
             where: {
                 id: req.params.invoiceId,
-                ...patientScopeWhere(req, schema, 'patientID')
+                ...invoiceAccessWhere(req, schema)
             },
             transaction,
             lock: transaction.LOCK.UPDATE
@@ -193,7 +194,7 @@ export const voidPayment = asyncHandler(async (req: Request, res: Response) => {
         // Serialize the patient's position before document, movement and event locks.
         if (invoice.patientID) await lockPatientSettlement(schema, invoice.patientID, transaction);
         const lockedInvoice = await Invoice.schema(schema).findOne({
-            where: { id: invoice.id, ...patientScopeWhere(req, schema, 'patientID') },
+            where: { id: invoice.id, ...invoiceAccessWhere(req, schema) },
             transaction, lock: transaction.LOCK.UPDATE
         });
         if (!lockedInvoice) return { kind: 'not-found' } as const;
@@ -278,7 +279,7 @@ export const setLegacyPaymentDate = asyncHandler(async (req: Request, res: Respo
     const result = await sequelize.transaction(async transaction => {
         if (invoice.patientID) await lockPatientSettlement(req.tenantSchema!, invoice.patientID, transaction);
         const lockedInvoice = await Invoice.schema(req.tenantSchema!).findOne({
-            where: { id: invoice.id, ...patientScopeWhere(req, req.tenantSchema!, 'patientID') },
+            where: { id: invoice.id, ...invoiceAccessWhere(req, req.tenantSchema!) },
             transaction, lock: transaction.LOCK.UPDATE
         });
         if (!lockedInvoice) return { kind: 'missing' } as const;

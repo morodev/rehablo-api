@@ -5,6 +5,7 @@ import {getCurrentTenantId} from '../../../middleware/auth.js';
 import {Action, Resource, resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import {Structure, Tenant, User} from '../../auth/models/index.js';
 import Patient from '../models/patient.model.js';
+import {patientVisibleInStructure} from '../utils/patientVisibility.js';
 import AgendaEvent from '../../agenda/models/agendaEvent.model.js';
 import Invoice from '../../invoice/models/invoice.model.js';
 import InvoiceAgendaEvent from '../../invoice/models/invoiceAgendaEvent.model.js';
@@ -91,8 +92,11 @@ export async function resolvePatientSettlementContext(req: Request, source: Reco
     const referenceAgendaEventId = optionalId('referenceAgendaEventId');
     let referenceInvoiceId = optionalId('referenceInvoiceId');
     const requestedStructureId = optionalId('structureId');
+    const selectedStructureId = getSelectedStructureId(req);
+    if (!selectedStructureId) settlementFail(409, 'Seleziona una sede valida per la gestione economica');
+    if (requestedStructureId && requestedStructureId !== selectedStructureId) settlementFail(403, 'La sede richiesta non coincide con quella selezionata');
     const patientModel = await Patient.schema(req.tenantSchema!).findByPk(patientId, {transaction});
-    if (!patientModel) settlementFail(404, 'Paziente non trovato o non accessibile');
+    if (!patientModel || !patientVisibleInStructure(patientModel, selectedStructureId)) settlementFail(404, 'Paziente non trovato o non accessibile');
     const patient = patientModel!.get({plain: true}) as Record<string, any>;
     const eventModel = referenceAgendaEventId ? await AgendaEvent.schema(req.tenantSchema!).findByPk(referenceAgendaEventId, {transaction}) : null;
     const event = eventModel?.get({plain: true}) as Record<string, any> | undefined;
@@ -137,7 +141,8 @@ export async function resolvePatientSettlementContext(req: Request, source: Reco
     const authoritativeSite = event?.structureId ?? invoiceSite;
     if (event?.structureId && invoiceSite && event.structureId !== invoiceSite) settlementFail(409, 'I riferimenti appartengono a sedi diverse');
     if (requestedStructureId && authoritativeSite && requestedStructureId !== authoritativeSite) settlementFail(409, 'La sede non corrisponde al riferimento dell’operazione');
-    const structureId = authoritativeSite ?? requestedStructureId ?? getSelectedStructureId(req) ?? patient.structureId;
+    if (authoritativeSite && authoritativeSite !== selectedStructureId) settlementFail(404, 'Riferimento non disponibile nella sede selezionata');
+    const structureId = selectedStructureId;
     if (!structureId || !SETTLEMENT_UUID.test(structureId)) settlementFail(409, 'Seleziona una sede valida per la gestione economica');
     if (!await Structure.findOne({where: {id: structureId, tenantId: getCurrentTenantId(req)}, transaction})) settlementFail(404, 'Sede non disponibile');
     const context: AuthorizedSettlementContext = {patientId, structureId, patient, referenceAgendaEventId, referenceInvoiceId};
@@ -154,7 +159,7 @@ export async function resolvePatientSettlementContext(req: Request, source: Reco
         const agendaScope = settlementScope(req, 'patient_balance', 'read');
         const invoiceAccess = settlementRecordAccess(req, context, 'INVOICE', {}, 'read');
         const agendaAccess = agendaScope === 'tenant' || (agendaScope === 'structure' && getSelectedStructureId(req) === structureId
-            && patient.structureId === structureId) || (agendaScope === 'own' && patient.userId === getUserId(req));
+            && patientVisibleInStructure(patient, structureId)) || (agendaScope === 'own' && patient.userId === getUserId(req));
         if (!agendaAccess && !invoiceAccess) settlementFail(404, 'Paziente non trovato o non accessibile');
     }
     return context;
@@ -190,12 +195,12 @@ async function packagePositionAccess(req: Request, context: AuthorizedSettlement
     try {patient = await packagePatient(req, context.patientId, resource, 'read', transaction);}
     catch (error) {if (denied(error)) return {read: false, pay: false}; throw error;}
     const selected = packageSelectedStructure(req);
-    const read = selected === context.structureId && context.patient.structureId === selected
-        && patient.get('id') === context.patientId && patient.get('structureId') === selected;
+    const read = selected === context.structureId && patientVisibleInStructure(context.patient, selected)
+        && patient.get('id') === context.patientId && patientVisibleInStructure(patient, selected);
     if (!read || !administrationEnabled) return {read, pay: false};
     try {
         const payable = await packagePatient(req, context.patientId, 'payment', 'create', transaction);
-        return {read, pay: payable.get('id') === context.patientId && payable.get('structureId') === selected};
+        return {read, pay: payable.get('id') === context.patientId && patientVisibleInStructure(payable, selected)};
     } catch (error) {if (denied(error)) return {read, pay: false}; throw error;}
 }
 

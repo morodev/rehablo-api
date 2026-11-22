@@ -2,6 +2,8 @@ import {Request} from 'express';
 import {sequelize} from '../../../config/database.js';
 import {getUserId} from '../../../middleware/rbac.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
+import {packageSelectedStructure} from './carePackage.service.js';
 import {PatientCredit, TreasuryMovement} from '../models/index.js';
 import {PatientCreditMovement} from '../models/patientCreditMovement.model.js';
 import {lockPatientSettlement} from '../../patients/services/patientSettlementPolicy.service.js';
@@ -25,9 +27,9 @@ export async function recordPatientAdvance(req: Request) {
     const occurredAt = financialDate(body.paidAt ?? body.occurredAt ?? new Date()), note = financialNote(body.note);
     return sequelize.transaction(async transaction => {
         await lockPatientSettlement(req.tenantSchema!, patientId, transaction);
-        const patient = await Patient.schema(req.tenantSchema!).findByPk(patientId, {transaction});
-        if (!patient?.get('structureId')) treasuryError('Paziente non disponibile nella sede', 404);
-        const structureId = String(patient.get('structureId'));
+        const structureId = packageSelectedStructure(req);
+        const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, ...patientVisibilityWhere(structureId)}, transaction});
+        if (!patient) treasuryError('Paziente non disponibile nella sede', 404);
         assertFinancialAccess(req, 'quote', 'create', structureId, patient.get('userId'));
         assertFinancialAccess(req, 'treasury', 'create', structureId, getUserId(req));
         const classification = assertTreasuryClassificationChoice(req, body.classification, structureId);

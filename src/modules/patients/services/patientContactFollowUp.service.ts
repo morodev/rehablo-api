@@ -7,6 +7,7 @@ import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import {Structure, User} from '../../auth/models/index.js';
 import AgendaEvent from '../../agenda/models/agendaEvent.model.js';
 import Patient from '../models/patient.model.js';
+import {patientVisibilityWhere} from '../utils/patientVisibility.js';
 import {PatientContactFollowUp} from '../models/patientContactFollowUp.model.js';
 import Reminder from '../../notes/models/reminder.model.js';
 import {replaceReminderAssignments, serializeReminders, validateAssignedUsers} from '../../notes/services/workItemAccess.service.js';
@@ -21,8 +22,8 @@ async function patientContext(req: Request, transaction?: Transaction, lock = fa
     const structureId = req.access?.structureId, userId = getUserId(req), patientId = req.params.patientId;
     if (!structureId) fail(400, 'Seleziona una sede');
     if (!uuid.test(patientId)) fail(400, 'Paziente non valido');
-    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, structureId,
-        archivedAt: null, ...scopeWhere(req, {ownerField: 'userId', structureField: 'structureId', includeUnassigned: false})},
+    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId,
+        archivedAt: null, [Op.and]: [patientVisibilityWhere(structureId), scopeWhere(req, {ownerField: 'userId'})]},
         transaction, ...(lock ? {lock: transaction!.LOCK.UPDATE} : {})});
     if (!patient) fail(404, 'Paziente non trovato');
     return {patient: patient!, structureId: structureId!, userId, patientId};

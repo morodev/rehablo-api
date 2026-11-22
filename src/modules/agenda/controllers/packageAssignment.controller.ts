@@ -5,6 +5,7 @@ import {sendErrorResponse, sendSuccessResponse} from '../../../utils/response.js
 import {getGrantedPermissions, getSelectedStructureId, getUserId} from '../../../middleware/rbac.js';
 import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import {canAccessAppointmentFinance} from '../services/appointmentFinancialAccess.service.js';
 import AgendaEvent from '../models/agendaEvent.model.js';
 import {eligibleCarePackages, appointmentCarePackageOptions} from '../services/packageAssignment.service.js';
@@ -26,7 +27,7 @@ export const listEligibleCarePackages = asyncHandler(async (req, res) => {
     const structureId = getSelectedStructureId(req);
     if (!structureId || !uuid.test(patientId) || !uuid.test(eventTypeId) || !Number.isFinite(Date.parse(start))
         || !uuid.test(calendarId) || (agendaEventId && !uuid.test(agendaEventId))) return sendErrorResponse(res, 422, 'Paziente, prestazione, data e sede sono obbligatori.');
-    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, structureId}});
+    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, ...patientVisibilityWhere(structureId)}});
     if (!patient) return sendErrorResponse(res, 404, 'Paziente non disponibile nella sede.');
     if (agendaEventId) {
         const event = await AgendaEvent.schema(req.tenantSchema!).findOne({where: {id: agendaEventId, patientId, structureId}});
@@ -72,7 +73,7 @@ export const listAppointmentCarePackageOptions = asyncHandler(async (req, res) =
     }
     const structureId = getSelectedStructureId(req);
     if (!structureId || !uuid.test(structureId)) return sendErrorResponse(res, 422, 'Seleziona una sede valida.');
-    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, structureId}});
+    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: patientId, ...patientVisibilityWhere(structureId)}});
     if (!patient) return sendErrorResponse(res, 404, 'Paziente non disponibile nella sede.');
     let currentEvent: Record<string, any> | undefined;
     if (agendaEventId) {

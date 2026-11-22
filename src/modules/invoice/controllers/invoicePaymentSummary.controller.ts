@@ -1,3 +1,4 @@
+import {invoiceAccessWhere} from '../services/invoiceAccess.service.js';
 import {Request, Response} from 'express';
 import {Op, Transaction} from 'sequelize';
 import {sequelize} from '../../../config/database.js';
@@ -18,7 +19,7 @@ export const invoicePaymentSummaries = asyncHandler(async (req: Request, res: Re
         // Sequelize readOnly routes to a replica; explicitly constrain the primary snapshot instead.
         await sequelize.query('SET TRANSACTION READ ONLY', {transaction});
         const rows = await Invoice.schema(schema).findAll({
-            where: {[Op.and]: [{id: {[Op.in]: [...new Set(input)]}}, patientScopeWhere(req, schema, 'patientID')]},
+            where: {[Op.and]: [{id: {[Op.in]: [...new Set(input)]}}, invoiceAccessWhere(req, schema)]},
             transaction, attributes: ['id', 'invoiceTotal', 'invoiceNet', 'status', 'documentType']
         });
         const invoices = rows.map(row => row.get({plain: true}) as Record<string, any>);

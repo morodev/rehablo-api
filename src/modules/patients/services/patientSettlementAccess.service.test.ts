@@ -18,7 +18,7 @@ beforeEach(t => {
 
 const patientId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001';
 const structureId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002';
-const context = {patientId, structureId, referenceAgendaEventId: 'current', patient: {id: patientId, structureId}};
+const context = {patientId, structureId, referenceAgendaEventId: 'current', patient: {id: patientId, structureId, visibleStructureIds: null as string[] | null}};
 const event = {id: 'current', patientId, structureId, calendarId: null, start: '2020-01-10T09:00:00Z',
     end: '2020-01-10T10:00:00Z', status: 'COMPLETED', title: 'Seduta', appointmentPaymentHistoryKnown: false};
 function req(perms: string[]): Request {
@@ -134,13 +134,13 @@ it('keeps packages inaccessible when canonical own authorization finds no permit
     assert.equal(view.obligations.some(row => row.kind === 'PACKAGE'), false);
 });
 
-it('requires the selected site, patient site and package context site to agree', async t => {
+it('requires the selected site and package context site to agree and respects patient restrictions', async t => {
     t.mock.method(Patient, 'schema', (() => ({findOne: async () => asRecord(context.patient)})) as any);
     const request = req(packagePay);
     request.user!.sid = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000099';
     const selectedElsewhere = await patientSettlementPositionView(request, context, {raw: packageRaw([purchasedPackage()]), administrationEnabled: true});
     assert.equal(selectedElsewhere.obligations.some(row => row.kind === 'PACKAGE'), false);
-    const movedPatient = await patientSettlementPositionView(req(packagePay), {...context, patient: {...context.patient, structureId: request.user!.sid}},
+    const movedPatient = await patientSettlementPositionView(req(packagePay), {...context, patient: {...context.patient, visibleStructureIds: [request.user!.sid!]}},
         {raw: packageRaw([purchasedPackage()]), administrationEnabled: true});
     assert.equal(movedPatient.obligations.some(row => row.kind === 'PACKAGE'), false);
 });
@@ -210,8 +210,8 @@ it('keeps missing fiscal links visible without providing cash or historical comp
 it('keeps an implicit missing fiscal link readable while refusing an explicit inaccessible invoice reference', async t => {
     const eventId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000003';
     const invoiceId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000004';
-    const record = (row: Record<string, any>) => ({get: () => row});
-    t.mock.method(Patient, 'schema', (() => ({findByPk: async () => record({id: patientId, structureId})})) as any);
+    const record = (row: Record<string, any>) => ({get: (field?: unknown) => typeof field === 'string' ? row[field] : row});
+    t.mock.method(Patient, 'schema', (() => ({findByPk: async () => record({id: patientId, structureId, visibleStructureIds: null})})) as any);
     t.mock.method(AgendaEvent, 'schema', (() => ({findByPk: async () => record({...event, id: eventId, invoiceId})})) as any);
     t.mock.method(Invoice, 'schema', (() => ({findByPk: async () => null})) as any);
     t.mock.method(Structure, 'findOne', (async () => ({id: structureId})) as any);
@@ -228,7 +228,7 @@ it('resolves a reverse-only invoice reference to the same event without requirin
     const invoiceId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000004';
     const invoice = {id: invoiceId, patientID: patientId, structureId, agendaEventId: eventId};
     const record = (row: Record<string, any>) => ({get: (field?: unknown) => typeof field === 'string' ? row[field] : row});
-    t.mock.method(Patient, 'schema', (() => ({findByPk: async () => record({id: patientId, structureId})})) as any);
+    t.mock.method(Patient, 'schema', (() => ({findByPk: async () => record({id: patientId, structureId, visibleStructureIds: null})})) as any);
     t.mock.method(AgendaEvent, 'schema', (() => ({findByPk: async () => record({...event, id: eventId})})) as any);
     t.mock.method(InvoiceAgendaEvent, 'schema', (() => ({findOne: async () => null})) as any);
     t.mock.method(Invoice, 'schema', (() => ({findByPk: async () => record(invoice), findOne: async () => record(invoice)})) as any);

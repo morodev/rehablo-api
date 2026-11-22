@@ -32,7 +32,7 @@ const clinical = await Promise.all([
 const schema = 'rbac_test_' + randomUUID().replaceAll('-', '');
 const otherSchema = 'rbac_test_' + randomUUID().replaceAll('-', '');
 const userA = randomUUID(), userB = randomUUID(), siteA = randomUUID(), siteB = randomUUID();
-const patientA = randomUUID(), patientB = randomUUID(), patientC = randomUUID(), evaluation = randomUUID();
+const patientA = randomUUID(), patientB = randomUUID(), patientC = randomUUID(), patientD = randomUUID(), evaluation = randomUUID();
 let initialized = false;
 before(async () => {
     const [database] = await sequelize.query<{name: string}>('SELECT current_database() AS name', {type: QueryTypes.SELECT});
@@ -41,15 +41,15 @@ before(async () => {
     initialized = true;
     await sequelize.query(`CREATE SCHEMA "${otherSchema}"`);
     for (const name of [schema, otherSchema]) {
-        await sequelize.query(`CREATE TABLE "${name}".patients (id uuid PRIMARY KEY, "userId" uuid, "structureId" uuid)`);
+        await sequelize.query(`CREATE TABLE "${name}".patients (id uuid PRIMARY KEY, "userId" uuid, "structureId" uuid, "visibleStructureIds" uuid[])`);
         await sequelize.query(`CREATE TABLE "${name}".records (id text PRIMARY KEY, "patientId" uuid, "userId" uuid,
             "structureId" uuid, "evaluationId" uuid, "metricCode" text, start timestamptz, "end" timestamptz, status text)`);
     }
-    await sequelize.query(`INSERT INTO "${schema}".patients VALUES (:a,:ua,:sa),(:b,:ub,:sa),(:c,:ub,:sb)`, {
-        replacements: {a: patientA, b: patientB, c: patientC, ua: userA, ub: userB, sa: siteA, sb: siteB}
+    await sequelize.query(`INSERT INTO "${schema}".patients VALUES (:a,:ua,:sa,NULL),(:b,:ub,:sa,ARRAY[:sa]::uuid[]),(:c,:ub,:sb,NULL),(:d,:ua,:sb,ARRAY[:sb]::uuid[])`, {
+        replacements: {a: patientA, b: patientB, c: patientC, d: patientD, ua: userA, ub: userB, sa: siteA, sb: siteB}
     });
     for (const [id, patientId, userId, structureId] of [
-        ['mine', patientA, userA, siteA], ['colleague', patientB, userB, siteA], ['other-site', patientC, userB, siteB]
+        ['mine', patientA, userA, siteA], ['colleague', patientB, userB, siteA], ['other-site', patientC, userB, siteB], ['restricted', patientD, userA, siteB]
     ]) await sequelize.query(`INSERT INTO "${schema}".records VALUES (:id,:patientId,:userId,:structureId,:evaluation,'force','2026-10-10','2026-10-12','PENDING')`, {
         replacements: {id, patientId, userId, structureId, evaluation}
     });
@@ -84,19 +84,26 @@ async function rowsFor(where: any): Promise<string[]> {
 }
 
 for (const item of clinical) {
-    it(`${item.name}: PostgreSQL keeps authorized records and rejects another site`, async t => {
+    it(`${item.name}: PostgreSQL follows patient visibility across sites and preserves author boundaries`, async t => {
         let actual: string[] = [];
         t.mock.method(item.model, 'schema', (selected: string) => {
             assert.equal(selected, schema);
             return {findAll: async ({where}: any) => {actual = await rowsFor(where); return [];}};
         });
         for (const [scope, patientId, expected] of [
-            ['structure', patientA, ['mine']], ['structure', patientB, ['colleague']], ['structure', patientC, []],
-            ['own', patientA, ['mine']], ['own', patientB, []], ['tenant', patientC, ['other-site']]
+            ['structure', patientA, ['mine']], ['structure', patientB, ['colleague']], ['structure', patientC, ['other-site']],
+            ['own', patientA, ['mine']], ['own', patientB, []], ['tenant', patientC, ['other-site']],
+            ['own', patientD, []], ['structure', patientD, []], ['tenant', patientD, []]
         ] as const) {
             await invoke(item.handler, request(scope, {patientId, evaluationId: evaluation}));
             assert.deepEqual(actual, expected);
         }
+        await invoke(item.handler,request('structure',{patientId:patientD,evaluationId:evaluation},siteB));
+        assert.deepEqual(actual,['restricted']);
+        await invoke(item.handler,request('structure',{patientId:patientB,evaluationId:evaluation},siteB));
+        assert.deepEqual(actual,[]);
+        await invoke(item.handler,request('tenant',{patientId:patientA,evaluationId:evaluation},null));
+        assert.deepEqual(actual,[]);
     });
 }
 
@@ -125,7 +132,7 @@ it('time off own/structure limits remain effective with operator and overlap fil
     await invoke(getTimeOffRequests, request('own', {userId: userB}));
     assert.deepEqual(actual, []);
     await invoke(getTimeOffRequests, request('own', {userId: userA}));
-    assert.deepEqual(actual, ['mine']);
+    assert.deepEqual(actual, ['mine', 'restricted']);
     await invoke(getTimeOffRequests, request('structure', {userId: userB, start: '2026-10-01', end: '2026-11-01'}));
     assert.deepEqual(actual, ['colleague']);
     await invoke(getTimeOffRequests, request('structure', {start: '2026-10-01', end: '2026-11-01'}, null));

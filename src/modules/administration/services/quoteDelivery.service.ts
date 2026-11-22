@@ -9,6 +9,7 @@ import { frontendEmailLink, transporter } from '../../../services/email.service.
 import { hasPermission, resolveGrantedScope } from '../../auth/rbac/permissions.js';
 import Tenant from '../../auth/models/tenant.model.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import { withPatientEmail } from '../../invoice/utils/invoiceShare.js';
 import { Quote } from '../models/administration.model.js';
 import { QuoteDelivery, QuoteShareLink } from '../models/quoteDelivery.model.js';
@@ -92,7 +93,8 @@ async function savePatientContact(req: Request, patient: Patient, channel: Quote
     const scope = resolveGrantedScope(permissions, 'patient', 'update');
     const access = { ...req.access!, scope: scope! };
     const eligible = await Patient.schema(req.tenantSchema!).findOne({
-        where: { id: patient.id, ...scopeWhere({ ...req, access } as Request, { structureField: 'structureId', ownerField: 'userId' }) }, transaction
+        where: { id: patient.id, [Op.and]: [patientVisibilityWhere(access.structureId),
+            scopeWhere({ ...req, access } as Request, { ownerField: 'userId' })] }, transaction
     });
     if (!eligible) throw new QuoteFlowError(403, 'Non hai il permesso di aggiornare questo paziente');
     if (channel === 'email') {

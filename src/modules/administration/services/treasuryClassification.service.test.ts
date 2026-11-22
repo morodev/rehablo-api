@@ -145,6 +145,68 @@ describe('business classification metadata',()=>{
         assert.equal(classificationEditable(f.req,{...baseMovement(),structureId:otherSite}),false);
     });
 });
+describe('optional category links on tags',()=>{
+    it('validates tag links while preserving omitted fields and category payloads',()=>{
+        assert.deepEqual(taxonomyValue({name:' Progetto '},false,true),{name:'Progetto',normalizedName:'progetto'});
+        assert.deepEqual(taxonomyValue({businessCategoryId:null},false,false),{businessCategoryId:null});
+        assert.deepEqual(taxonomyValue({businessCategoryId:categoryId.toUpperCase()},false,false),{businessCategoryId:categoryId});
+        for(const value of ['',42,[],{},'foreign-category']) {
+            assert.throws(()=>taxonomyValue({businessCategoryId:value},false,false),/Categoria non valido/);
+        }
+        assert.throws(()=>taxonomyValue({businessCategoryId:categoryId},true,false),/Campo non modificabile/);
+    });
+    it('creates, reads and removes links without changing the ledger or its classification',async t=>{
+        const f=fixture(t),before=JSON.stringify({movements:f.rows.movements,classifications:f.rows.classifications,links:f.rows.links,categories:f.rows.categories});
+        f.req.params={};f.req.body={name:'Rinnovo studio',businessCategoryId:categoryId};
+        const created=await saveTaxonomy(f.req,false);
+        assert.equal(created.businessCategoryId,categoryId);
+        const taxonomy=await readTaxonomy(f.req);
+        assert.equal(taxonomy.tags.find(item=>item.id===created.id)!.businessCategoryId,categoryId);
+        assert.equal(taxonomy.tags.find(item=>item.id===tagId)!.businessCategoryId,null,'Legacy unlinked tags are explicit');
+        assert.equal(Object.hasOwn(taxonomy.categories[0],'businessCategoryId'),false,'Category response shape stays unchanged');
+        f.req.params={id:created.id};f.req.body={name:'Rinnovo sala'};
+        assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,categoryId,'Omitted fields preserve the link');
+        f.req.body={isActive:false};assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,categoryId);
+        f.req.body={businessCategoryId:null};assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,null);
+        assert.equal(JSON.stringify({movements:f.rows.movements,classifications:f.rows.classifications,links:f.rows.links,categories:f.rows.categories}),before);
+        assert.ok(f.writes.every(write=>write.kind==='tags'));
+    });
+    it('rejects missing tenant categories and newly selected archived categories before writing',async t=>{
+        const f=fixture(t);f.req.params={id:tagId};f.req.body={businessCategoryId:uuid(999)};
+        await assert.rejects(saveTaxonomy(f.req,false),(e:any)=>e.statusCode===422);
+        f.rows.categories[0].isActive=false;f.req.body={businessCategoryId:categoryId};
+        await assert.rejects(saveTaxonomy(f.req,false),(e:any)=>e.statusCode===422);
+        f.req.params={};f.req.body={name:'Nuovo progetto',businessCategoryId:categoryId};
+        await assert.rejects(saveTaxonomy(f.req,false),(e:any)=>e.statusCode===422);
+        assert.equal(f.writes.length,0);
+    });
+    it('keeps an archived linked category on unrelated edits or the same ID and allows unlinking',async t=>{
+        const f=fixture(t);f.rows.categories[0].isActive=false;f.rows.tags[0].businessCategoryId=categoryId;
+        f.req.params={id:tagId};f.req.body={name:'Sala rinnovata'};
+        assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,categoryId);
+        f.req.body={businessCategoryId:categoryId,isActive:false};
+        assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,categoryId);
+        f.req.body={businessCategoryId:null};
+        assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,null);
+    });
+    it('reassigns to an active category using category-before-tag locks in the same transaction',async t=>{
+        const f=fixture(t),otherCategory=uuid(22);f.rows.tags[0].businessCategoryId=categoryId;
+        f.rows.categories.push({id:otherCategory,name:'Prestazioni',direction:'IN',isActive:true});
+        f.req.params={id:tagId};f.req.body={businessCategoryId:otherCategory};
+        assert.equal((await saveTaxonomy(f.req,false)).businessCategoryId,otherCategory);
+        assert.deepEqual(f.locks.map(lock=>[lock.kind,lock.id]),[['categories',otherCategory],['tags',tagId]]);
+        assert.ok(f.locks.every(lock=>lock.transaction===f.tx&&lock.lock==='UPDATE'));
+    });
+    it('does not automatically assign tags or restrict explicit movement classifications',async t=>{
+        const f=fixture(t);f.rows.tags[0].businessCategoryId=categoryId;
+        f.req.body={businessCategoryId:categoryId,tagIds:[]};
+        assert.deepEqual((await saveClassification(f.req)).tagIds,[]);
+        f.req.body={businessCategoryId:null,tagIds:[tagId]};
+        const movement=await saveClassification(f.req);
+        assert.equal(movement.businessCategoryId,null);assert.deepEqual(movement.tagIds,[tagId]);
+    });
+});
+
 describe('category analysis',()=>{
     it('excludes both transfer legs and both transfer reversals through the shared financial policy',async t=>{
         const f=fixture(t),rows=['TRANSFER_OUT','TRANSFER_IN','TRANSFER_VOID_OUT','TRANSFER_VOID_IN'].map((sourceType,index)=>({...baseMovement(),id:uuid(300+index),sourceType,direction:index%2?'IN':'OUT'}));

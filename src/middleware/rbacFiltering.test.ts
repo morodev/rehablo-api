@@ -82,8 +82,10 @@ for (const [name, model, handler] of clinicalLists) {
             assert.ok(emitted.includes(`"patientId" = '${id(3)}'`), 'the patient filter must never be discarded');
             assert.ok(emitted.includes(`"evaluationId" = '${id(4)}'`));
             if (scope === 'own') assert.ok(emitted.includes(`"userId" = '${id(1)}'`));
-            if (scope === 'structure') assert.ok(emitted.includes(`"structureId" = '${id(2)}'`));
-            if (scope === 'tenant') assert.ok(!emitted.includes('SELECT "id"'), 'owner keeps tenant-wide scope');
+            assert.ok(emitted.includes(`SELECT "id" FROM "${schema}"."patients"`));
+            assert.ok(emitted.includes('"visibleStructureIds" IS NULL'));
+            assert.ok(emitted.includes(`ARRAY['${id(2)}']::uuid[]`));
+            assert.ok(!emitted.includes('"structureId" ='), 'clinical provenance is not a site filter');
         });
     }
 }

@@ -1,3 +1,5 @@
+import {invoiceAccessWhere} from '../services/invoiceAccess.service.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import { Request, Response } from 'express';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
@@ -79,7 +81,7 @@ export const createInvoiceShareLink = asyncHandler(async (req: Request, res: Res
     const tenantId = getCurrentTenantId(req);
 
     const invoice = await Invoice.schema(schema).findOne({
-        where: { id: req.params.invoiceId, ...patientScopeWhere(req, schema, 'patientID') }
+        where: { id: req.params.invoiceId, ...invoiceAccessWhere(req, schema) }
     });
     if (!invoice) {
         return sendErrorResponse(res, 404, 'Fattura non trovata');
@@ -115,7 +117,7 @@ export const sendInvoiceByEmail = asyncHandler(async (req: Request, res: Respons
     const tenantId = getCurrentTenantId(req);
 
     const invoiceRecord = await Invoice.schema(schema).findOne({
-        where: { id: req.params.invoiceId, ...patientScopeWhere(req, schema, 'patientID') }
+        where: { id: req.params.invoiceId, ...invoiceAccessWhere(req, schema) }
     });
     if (!invoiceRecord) {
         return sendErrorResponse(res, 404, 'Fattura non trovata');
@@ -123,7 +125,7 @@ export const sendInvoiceByEmail = asyncHandler(async (req: Request, res: Respons
 
     const invoice = invoiceRecord.get({ plain: true }) as Record<string, any>;
     const patientRecord = invoice.patientID
-        ? await Patient.schema(schema).findByPk(String(invoice.patientID))
+        ? await Patient.schema(schema).findOne({where: {id: String(invoice.patientID), ...patientVisibilityWhere(req.access?.structureId)}})
         : null;
     const patient = patientRecord ? (patientRecord.get({ plain: true }) as Record<string, any>) : null;
 

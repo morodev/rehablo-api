@@ -7,6 +7,7 @@ import EventType from '../models/eventType.model.js';
 import InvoicePayment from '../../invoice/models/invoicePayment.model.js';
 import {CarePackage, PackageConsumption} from '../../administration/models/administration.model.js';
 import {packagePatient} from '../../administration/services/carePackage.service.js';
+import {patientVisibleInStructure} from '../../patients/utils/patientVisibility.js';
 import {changePackageBookingUnits, ensurePackageBooking, packageBookingState, PackageBookingState} from '../../administration/services/packageBooking.service.js';
 import {canAccessAppointmentFinance} from './appointmentFinancialAccess.service.js';
 
@@ -59,7 +60,7 @@ async function authorizePackage(req: Request, pkg: Record<string, any>, event: R
         if (!canAccessAppointmentFinance(req, event, 'care_package', 'read')) fail('Non puoi gestire il pacchetto di questa seduta.', 403);
     } else {
         const patient = await packagePatient(req, pkg.patientId, 'quote', 'read', transaction);
-        if (patient.get('structureId') !== pkg.structureId || pkg.structureId !== event.structureId
+        if (!patientVisibleInStructure(patient, pkg.structureId) || pkg.structureId !== event.structureId
             || pkg.patientId !== (event.patientId ?? event.patient?.id)) fail('Pacchetto non disponibile.', 404);
     }
 }

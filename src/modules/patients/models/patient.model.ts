@@ -29,6 +29,8 @@ export interface PatientAttributes {
     // propria. Non è una FK cross-schema (Structure vive nello schema "public"), stesso
     // pattern già usato per `tenantId`/`userId`. ---
     structureId: string | null;
+    /** NULL: visible in every tenant site; otherwise only the listed sites. Origin stays in structureId. */
+    visibleStructureIds: string[] | null;
     isShared: boolean;
     sharedWith: number[];
     name: string;
@@ -92,7 +94,7 @@ export interface PatientAttributes {
 
 export type PatientCreationAttributes = Optional<
     PatientAttributes,
-    'id' | 'isShared' | 'sharedWith' | 'emails' | 'tags' | 'phoneNumbers' | 'color' | 'defaultEventTypeId' | 'background' | 'name' | 'archivedAt' | 'privacyConsent' | 'stsOppositionToDataSending'
+    'id' | 'isShared' | 'sharedWith' | 'visibleStructureIds' | 'emails' | 'tags' | 'phoneNumbers' | 'color' | 'defaultEventTypeId' | 'background' | 'name' | 'archivedAt' | 'privacyConsent' | 'stsOppositionToDataSending'
 >;
 
 /**
@@ -105,6 +107,7 @@ export class Patient extends Model<PatientAttributes, PatientCreationAttributes>
     declare tenantId: string;
     declare userId: string;
     declare structureId: string | null;
+    declare visibleStructureIds: string[] | null;
     declare isShared: boolean;
     declare sharedWith: number[];
     declare name: string;
@@ -153,6 +156,7 @@ Patient.init(
         // `allowNull: false` vale per tutti i nuovi record. Gli schemi legacy vengono
         // prima riallineati dal backfill; il sync additive non forza il vincolo sui dati storici.
         structureId: { type: DataTypes.UUID, allowNull: false },
+        visibleStructureIds: { type: DataTypes.ARRAY(DataTypes.UUID), allowNull: true, defaultValue: null },
         isShared: { type: DataTypes.BOOLEAN, defaultValue: false },
         sharedWith: { type: DataTypes.ARRAY(DataTypes.INTEGER), defaultValue: [] },
         name: { type: DataTypes.STRING, defaultValue: '' },

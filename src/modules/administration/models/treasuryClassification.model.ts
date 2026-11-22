@@ -17,6 +17,7 @@ TreasuryTag.init({
     id: {type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4},
     name: {type: DataTypes.STRING(100), allowNull: false},
     normalizedName: {type: DataTypes.STRING(100), allowNull: false, unique: true},
+    businessCategoryId: {type: DataTypes.UUID, allowNull: true},
     isActive: {type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true},
 }, {sequelize, modelName: 'treasuryTag', tableName: 'treasury_tags'});
 

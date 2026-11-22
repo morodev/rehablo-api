@@ -4,6 +4,8 @@ import Patient from '../../patients/models/patient.model.js';
 import Evaluation from '../models/evaluation.model.js';
 import HumanBodyPoint from '../../human-body/models/humanBodyPoint.model.js';
 import { assertEvaluationEditable } from './evaluationGuard.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
+import {getSelectedStructureId} from '../../../middleware/rbac.js';
 
 export function clinicalInputError(message: string, statusCode = 400): Error & {statusCode:number} {
     return Object.assign(new Error(message), {statusCode});
@@ -37,7 +39,6 @@ export async function assertClinicalWriteContext(
     if (evaluationId) {
         const evaluation=await Evaluation.schema(schema).findByPk(evaluationId,{transaction});
         if (!evaluation || (patientId && evaluation.get('patientId')!==patientId)) throw clinicalInputError('Valutazione e paziente non corrispondono');
-        if (req.access?.structureId && evaluation.get('structureId')!==req.access.structureId) throw clinicalInputError('Valutazione non trovata',404);
         if(evaluation.get('carePathId')){
             const {loadClinicalPath,assertClinicalWrite}=await import('../../clinical/services/clinical.service.js');
             const access=await loadClinicalPath(req,evaluation.get('carePathId') as string,transaction);
@@ -50,7 +51,7 @@ export async function assertClinicalWriteContext(
     }
     if (!patientId) throw clinicalInputError('patientId obbligatorio');
     const patient=await Patient.schema(schema).findOne({
-        where:{id:patientId,structureId:req.access?.structureId ?? null,archivedAt:null},
+        where:{id:patientId,...patientVisibilityWhere(req.access?.structureId??getSelectedStructureId(req)),archivedAt:null},
         transaction,lock:transaction.LOCK.SHARE
     });
     if (!patient) throw clinicalInputError('Paziente non trovato',404);
@@ -58,7 +59,7 @@ export async function assertClinicalWriteContext(
 
 /** Never permit a partial update to reparent an existing clinical result. */
 export function clinicalChanges(input: Record<string, unknown>, fields: readonly string[], record?: Model): Record<string,unknown> {
-    const protectedFields=['id','patientId','evaluationId','humanBodyPointId','userId','createdAt','updatedAt'];
+    const protectedFields=['id','patientId','evaluationId','humanBodyPointId','structureId','userId','createdAt','updatedAt'];
     const unchanged=(field:string)=>{
         if(!record)return false;
         const stored=record.get(field);

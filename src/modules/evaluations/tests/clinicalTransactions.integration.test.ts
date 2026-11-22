@@ -171,7 +171,7 @@ for (const [name, model] of [['first point', hb.HumanBodyPoint], ['middle answer
         const { evaluation } = await fullCloneFixture();
         const before = await snapshot(cloneModels);
         failAfter(t, model, 'create');
-        await assert.rejects(cloneEvaluation(schema, evaluation.id, { userId }), /injected after write/);
+        await assert.rejects(cloneEvaluation(schema, evaluation.id, { userId, structureId }), /injected after write/);
         assert.equal(await snapshot(cloneModels), before);
     });
 }
@@ -180,7 +180,7 @@ test('clone commits the complete graph, remaps IDs and leaves the source unchang
     const { evaluation, point } = await fullCloneFixture();
     const beforeSource = evaluation.toJSON();
     const counts = await Promise.all(cloneModels.map(model => model.schema(schema).count()));
-    const cloned = await cloneEvaluation(schema, evaluation.id, { userId });
+    const cloned = await cloneEvaluation(schema, evaluation.id, { userId, structureId });
     assert.equal(cloned.status, 'DRAFT');
     assert.equal(cloned.parentEvaluationId, evaluation.id);
     assert.equal(cloned.title, 'Copia di Source');
@@ -218,7 +218,7 @@ test('clone reads all children from the same repeatable-read snapshot', async t 
         }
         return source;
     }) as any);
-    const cloned = await cloneEvaluation(schema, evaluation.id, { userId });
+    const cloned = await cloneEvaluation(schema, evaluation.id, { userId, structureId });
     const clonedPoint = (await hb.HumanBodyPoint.schema(schema).findOne({ where: { evaluationId: cloned.id } }))!;
     assert.equal(clonedPoint.cxCoordinate, 1);
     assert.equal((await hb.HumanBodyPoint.schema(schema).findByPk(point.id))!.cxCoordinate, 99);

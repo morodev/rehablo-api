@@ -2,10 +2,11 @@ import {randomUUID} from 'node:crypto';
 import Tenant from '../../auth/models/tenant.model.js';
 import {contributionPolicy} from '../../invoice/utils/socialSecurity.js';
 import { Request } from 'express';
-import { Model, Op, Transaction } from 'sequelize';
+import { literal, Model, Op, Transaction } from 'sequelize';
 import { getCurrentTenantId } from '../../../middleware/auth.js';
-import { patientScopeWhere, scopeWhere } from '../../../middleware/rbac.js';
+import { getSelectedStructureId, scopeWhere } from '../../../middleware/rbac.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilitySql} from '../../patients/utils/patientVisibility.js';
 import { Structure } from '../../auth/models/index.js';
 import { quoteDateError } from './quoteDocument.js';
 
@@ -17,6 +18,17 @@ export function validQuoteUuid(value: unknown): value is string {
     return typeof value === 'string' && /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 }
 
+/** Patient identity may be shared; the quote's own record scope remains independent. */
+function quotePatientScopeWhere(req: Request, field: string) {
+    const schema = req.tenantSchema!;
+    if (!/^[a-z0-9_]+$/i.test(schema)) throw new QuoteFlowError(403, 'Contesto non valido');
+    const selected = getSelectedStructureId(req) ?? req.access?.structureId;
+    const own = req.access?.scope === 'own';
+    if (own && !validQuoteUuid(req.access?.userId)) throw new QuoteFlowError(403, 'Operatore non valido');
+    const predicate = patientVisibilitySql(selected) + (own ? ` AND "userId" = '${req.access!.userId}'` : '');
+    return {[field]: {[Op.in]: literal(`(SELECT "id" FROM "${schema}"."patients" WHERE ${predicate})`)}};
+}
+
 export function quoteScopeWhere(req: Request): Record<PropertyKey, unknown> {
     // Tenant isolation is provided by the selected schema. An empty patient scope inside
     // Op.or would be discarded by Sequelize, incorrectly leaving only patientId IS NULL.
@@ -25,14 +37,14 @@ export function quoteScopeWhere(req: Request): Record<PropertyKey, unknown> {
         scopeWhere(req, { structureField: 'structureId', ownerField: 'createdByUserId' }),
         // Legacy drafts may have no patient yet. Keep their existing ownership/sede boundary
         // so operators can repair them; sharing still requires an accessible selected patient.
-        { [Op.or]: [{ patientId: null }, patientScopeWhere(req, req.tenantSchema!, 'patientId')] }
+        { [Op.or]: [{ patientId: null }, quotePatientScopeWhere(req, 'patientId')] }
     ] };
 }
 
 export async function accessibleQuotePatient(req: Request, patientId: unknown, transaction?: Transaction): Promise<Patient> {
     if (!validQuoteUuid(patientId)) throw new QuoteFlowError(422, 'Seleziona un paziente valido');
     const patient = await Patient.schema(req.tenantSchema!).findOne({
-        where: { [Op.and]: [{ id: patientId }, patientScopeWhere(req, req.tenantSchema!, 'id')] }, transaction
+        where: { [Op.and]: [{ id: patientId }, quotePatientScopeWhere(req, 'id')] }, transaction
     });
     if (!patient) throw new QuoteFlowError(404, 'Paziente non disponibile');
     return patient;
@@ -41,6 +53,12 @@ export async function accessibleQuotePatient(req: Request, patientId: unknown, t
 export async function validateQuoteDraft(req: Request, payload: Record<string, unknown>, existing?: Model, transaction?: Transaction): Promise<void> {
     const previous = existing?.get({ plain: true }) as Record<string, unknown> | undefined;
     const merged = { ...previous, ...payload };
+    if (!previous) {
+        const selected = getSelectedStructureId(req) ?? req.access?.structureId;
+        if (!validQuoteUuid(selected)) throw new QuoteFlowError(422, 'Seleziona una sede valida');
+        if (merged.structureId && merged.structureId !== selected) throw new QuoteFlowError(403, 'Il nuovo preventivo deve appartenere alla sede selezionata');
+        payload.structureId = merged.structureId = selected;
+    }
     const dates = quoteDateError(merged.issuedAt, merged.expiresAt);
     if (dates) throw new QuoteFlowError(422, dates);
     const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Rome'}).format(new Date());

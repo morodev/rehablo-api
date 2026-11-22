@@ -22,6 +22,7 @@ function matches(row: Row, where: any): boolean {
         if (key === Op.and) return expected.every((part: any) => matches(row, part));
         if (key === Op.or) return expected.some((part: any) => matches(row, part));
         if (expected && typeof expected === 'object' && !(expected instanceof Date)) {
+            if (Op.contains in expected) return Array.isArray(row[key as string]) && expected[Op.contains].every((id: string) => row[key as string].includes(id));
             if (Op.in in expected) return expected[Op.in].includes(row[key as string]);
             if (Op.between in expected) return row[key as string] >= expected[Op.between][0] && row[key as string] <= expected[Op.between][1];
             if (Op.lte in expected) return row[key as string] <= expected[Op.lte];
@@ -32,7 +33,7 @@ function matches(row: Row, where: any): boolean {
 }
 function fixture(t: TestContext) {
     t.mock.timers.enable({apis: ['Date'], now: new Date('2026-10-26T12:00:00Z')});
-    const patients: Row[] = [{id: patientId, userId: actor, structureId: site, archivedAt: null, name: 'Mario', surname: 'Rossi', emails: [], phoneNumbers: []}];
+    const patients: Row[] = [{id: patientId, userId: actor, structureId: site, visibleStructureIds: [site], archivedAt: null, name: 'Mario', surname: 'Rossi', emails: [], phoneNumbers: []}];
     const preferences: Row[] = [], reminders: Row[] = [], assignments: Row[] = [], states: Row[] = [];
     const tables = [patients, preferences, reminders, assignments, states];
     const failure = {assignments: false};
@@ -93,6 +94,20 @@ test('suppression/reset are personal to the selected patient and site and preser
     assert.equal((await getPatientContactFollowUp(otherReq)).suppressed, false);
     assert.equal((await setPatientContactFollowUp(f.request({action: 'reset'}))).suppressed, false);
     assert.equal(f.patients[0].whatsappNotificationsConsent, true); assert.equal(f.reminders.length, 0);
+});
+
+test('a shared patient can receive a contact reminder in another site without sharing reminder or suppression records', async t => {
+    const f = fixture(t); f.patients[0].structureId = other; f.patients[0].visibleStructureIds = null;
+    await setPatientContactFollowUp(f.request({action: 'remind'}));
+    assert.equal(f.reminders[0].structureId, site);
+    assert.equal(f.patients[0].structureId, other);
+    await setPatientContactFollowUp(f.request({action: 'suppress'}));
+    const anotherSite = f.request(); anotherSite.access.structureId = other; anotherSite.user.sid = other;
+    const view = await getPatientContactFollowUp(anotherSite);
+    assert.equal(view.suppressed, false);
+    assert.equal(view.reminder, null);
+    f.patients[0].visibleStructureIds = [other];
+    await assert.rejects(getPatientContactFollowUp(f.request()), {statusCode: 404});
 });
 test('concurrent remind requests return one linked personal reminder due tomorrow 09 Rome', async t => {
     const f = fixture(t), req = f.request({action: 'remind', agendaEventId: eventId});

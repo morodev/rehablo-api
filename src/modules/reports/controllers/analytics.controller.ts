@@ -1,3 +1,4 @@
+import {invoiceAccessWhere} from '../../invoice/services/invoiceAccess.service.js';
 import { Request, Response } from 'express';
 import { Op } from 'sequelize';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
@@ -49,7 +50,7 @@ function queryOr400(req: Request, res: Response): AnalyticsQuery | null {
 function invoiceWhere(req: Request, query: AnalyticsQuery, extra: Record<string | symbol, any> = {}) {
     const where: Record<string | symbol, any> = {
         ...extra,
-        ...((req as any).reportScope ? {} : patientScopeWhere(req, req.tenantSchema!, 'patientID'))
+        ...((req as any).reportScope ? {} : invoiceAccessWhere(req, req.tenantSchema!))
     };
     if (query.structureIds) where.structureId = {[Op.in]: query.structureIds};
     else if (query.structureId) where.structureId = query.structureId;

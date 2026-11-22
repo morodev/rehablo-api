@@ -89,7 +89,7 @@ function fixture(t: TestContext) {
     t.mock.method(PaymentMethod, 'schema', (() => repository([{id: methodId, isActive: true, label: 'Contanti'}])) as any);
     t.mock.method(Tenant, 'findByPk', (async () => model({administrationSettings: {}})) as any);
     t.mock.method(Structure, 'findOne', (async () => model({id: site})) as any);
-    t.mock.method(Patient, 'schema', (() => ({findByPk: async () => model({id: patient, structureId: site, userId: actor, name: 'Mario', surname: 'Rossi'})})) as any);
+    t.mock.method(Patient, 'schema', (() => ({findOne: async () => model({id: patient, structureId: site, visibleStructureIds: null, userId: actor, name: 'Mario', surname: 'Rossi'})})) as any);
     t.mock.method(sequelize, 'query', (async (sql: string, options: any) => {
         await acquire(options.transaction, options.replacements?.lockKey ?? options.replacements?.key ?? sql);
         if (sql.includes('FROM ') && sql.includes('.\"expenses\"')) return [expenses.filter(row => row.id === options.replacements.id), {}];

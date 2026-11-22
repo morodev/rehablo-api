@@ -6,7 +6,7 @@ import {getRolePermissions, resolveEffectiveRole, RoleCode} from '../../auth/rba
 import Patient from '../../patients/models/patient.model.js';
 import AgendaEvent from '../../agenda/models/agendaEvent.model.js';
 import {activityCapabilities, canCreateActivity, isEligibleActivityRole, requireActivityCapability,
-    requireActivityLinks, searchActivityAgendaLinks} from './activityAccess.service.js';
+    requireActivityLinks, searchActivityAgendaLinks, searchActivityPatientLinks, visibleActivityLinkMetadata, visibleActivityLinksForRecords} from './activityAccess.service.js';
 import {ActivityError} from '../utils/activityErrors.js';
 
 const actor = '00000000-0000-4000-8000-000000000001';
@@ -151,6 +151,8 @@ function linkedRowMatches(row: LinkRow, where: any): boolean {
         const condition = where[key];
         if (key === Op.and) return condition.every((part: any) => linkedRowMatches(row, part));
         if (key === Op.or) return condition.some((part: any) => linkedRowMatches(row, part));
+        if (key === Op.contains) return Array.isArray(row) && condition.every((id: string) => row.includes(id));
+        if (key === Op.in) return condition.includes(row);
         if (typeof key === 'symbol') throw new Error(`Unsupported link predicate ${String(key)}`);
         const value = row?.[key];
         if (condition === null) return value == null;
@@ -163,7 +165,7 @@ function activityLinksFixture(t: TestContext) {
     const selected = context(RoleCode.OWNER);
     const patientId = linkedId(5), agendaEventId = linkedId(6);
     const patient: LinkRow = {id: patientId, tenantId: selected.tenantId, structureId: selected.structureId,
-        userId: actor, archivedAt: null};
+        userId: actor, archivedAt: null, visibleStructureIds: [selected.structureId]};
     const event: LinkRow = {id: agendaEventId, structureId: selected.structureId, calendarId: actor,
         patientId, patient: null, title: 'Controllo', start: '2026-07-28T07:00:00.000Z',
         allDay: false, recurrence: null, recurringEventId: null};
@@ -171,6 +173,12 @@ function activityLinksFixture(t: TestContext) {
     const reads: Array<{schema: string; model: string; method: string; options: any}> = [];
     const project = (row: LinkRow, attributes: string[]) => Object.fromEntries(attributes.map(key => [key, row[key]]));
     t.mock.method(Patient, 'schema', ((schema: string) => ({
+        findAll: async (options: any) => patients.filter(item => linkedRowMatches(item, options.where)).map(row => project(row, options.attributes)),
+        findAndCountAll: async (options: any) => {
+            reads.push({schema, model: 'patient', method: 'findAndCountAll', options});
+            const rows = patients.filter(item => linkedRowMatches(item, options.where));
+            return {count: rows.length, rows: rows.slice(options.offset, options.offset + options.limit).map(row => project(row, options.attributes))};
+        },
         findOne: async (options: any) => {
             reads.push({schema, model: 'patient', method: 'findOne', options});
             const row = patients.find(item => linkedRowMatches(item, options.where));
@@ -178,6 +186,7 @@ function activityLinksFixture(t: TestContext) {
         }
     })) as any);
     t.mock.method(AgendaEvent, 'schema', ((schema: string) => ({
+        findAll: async (options: any) => events.filter(item => linkedRowMatches(item, options.where)).map(row => project(row, options.attributes)),
         findOne: async (options: any) => {
             reads.push({schema, model: 'agenda', method: 'findOne', options});
             const row = events.find(item => linkedRowMatches(item, options.where));
@@ -197,6 +206,23 @@ const associationFailure = (error: unknown) => error instanceof ActivityError
     && error.statusCode === 422 && error.code === 'ACTIVITY_VALIDATION_FAILED';
 const unavailableLink = (error: unknown) => error instanceof ActivityError
     && error.statusCode === 404 && error.code === 'ACTIVITY_NOT_FOUND';
+
+test('shared patient identity is available to activity lookups while appointments remain in their own site', async t => {
+    const f = activityLinksFixture(t);
+    f.patient.structureId = linkedId(99); f.patient.visibleStructureIds = null; f.patient.name = 'Mario';
+    await requireActivityLinks(f.context, {patientId: f.patientId, agendaEventId: f.agendaEventId});
+    const result = await searchActivityPatientLinks(f.context, {query: '', offset: 0, limit: 50});
+    assert.deepEqual(result.items.map(row => row.id), [f.patientId]);
+    assert.equal((await visibleActivityLinkMetadata(f.context, {patientId: f.patientId})).patient?.id, f.patientId);
+    const links = await visibleActivityLinksForRecords(f.context, [{id: 'activity', patientId: f.patientId, agendaEventId: f.agendaEventId}]);
+    assert.equal(links.get('activity')?.patientId, f.patientId);
+    f.event.structureId = linkedId(99);
+    await assert.rejects(requireActivityLinks(f.context, {patientId: f.patientId, agendaEventId: f.agendaEventId}), unavailableLink);
+    f.patient.visibleStructureIds = [linkedId(99)];
+    await assert.rejects(requireActivityLinks(f.context, {patientId: f.patientId}), unavailableLink);
+    assert.equal((await visibleActivityLinkMetadata(f.context, {patientId: f.patientId})).patient, null);
+    assert.deepEqual((await searchActivityPatientLinks(f.context, {query: '', offset: 0, limit: 50})).items, []);
+});
 
 test('activity links resolve typed and legacy patient references with the existing scoped transaction', async t => {
     const f = activityLinksFixture(t);
@@ -240,8 +266,10 @@ test('legacy activity links preserve own calendar, patient, tenant, structure an
     const transaction = {id: 'own-link-read'} as unknown as Transaction;
     const links = {patientId: f.patientId, agendaEventId: f.agendaEventId};
     await requireActivityLinks(f.context, links, transaction);
-    assert.deepEqual(f.reads[0].options.where, {id: f.patientId, tenantId: f.context.tenantId,
-        structureId: f.context.structureId, archivedAt: null, userId: actor});
+    const patientWhere = f.reads[0].options.where;
+    assert.equal(patientWhere.id, f.patientId); assert.equal(patientWhere.tenantId, f.context.tenantId);
+    assert.equal(patientWhere.archivedAt, null); assert.equal(patientWhere.userId, actor);
+    assert.deepEqual(patientWhere[Op.or], [{visibleStructureIds: null}, {visibleStructureIds: {[Op.contains]: [f.context.structureId]}}]);
     assert.deepEqual(f.reads[1].options.where, {id: f.agendaEventId, structureId: f.context.structureId, calendarId: actor});
     assert.ok(f.reads.every(read => read.options.transaction === transaction));
     for (const field of ['calendarId', 'structureId']) {
@@ -250,9 +278,9 @@ test('legacy activity links preserve own calendar, patient, tenant, structure an
         await assert.rejects(() => requireActivityLinks(f.context, links), unavailableLink);
         f.event[field] = original;
     }
-    for (const field of ['userId', 'tenantId', 'structureId', 'archivedAt']) {
+    for (const field of ['userId', 'tenantId', 'visibleStructureIds', 'archivedAt']) {
         const original = f.patient[field];
-        f.patient[field] = field === 'archivedAt' ? new Date() : linkedId(9);
+        f.patient[field] = field === 'archivedAt' ? new Date() : field === 'visibleStructureIds' ? [linkedId(9)] : linkedId(9);
         await assert.rejects(() => requireActivityLinks(f.context, links), unavailableLink);
         f.patient[field] = original;
     }

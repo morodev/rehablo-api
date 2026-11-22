@@ -27,7 +27,7 @@ function fixture(t:TestContext){
     });
     t.mock.method(CarePackage,'schema',(()=>({findAll:async(options:any)=>{locks.push(options);if(options.transaction?.acquire)await options.transaction.acquire();return[pkg];}})) as any);
     t.mock.method(EventType,'schema',(()=>({findByPk:async()=>type})) as any);
-    t.mock.method(Patient,'schema',(()=>({findOne:async()=>record({id:patientId,structureId})})) as any);
+    t.mock.method(Patient,'schema',(()=>({findOne:async()=>record({id:patientId,structureId,visibleStructureIds:null})})) as any);
     t.mock.method(AgendaEvent,'schema',(()=>({count:async({where}:any)=>events.filter(row=>matches(row,where)).length,
         findAll:async({where}:any)=>events.filter(row=>matches(row,where)),findByPk:async(key:string)=>events.find(row=>row.id===key)})) as any);
     t.mock.method(PackageConsumption,'schema',(()=>({findOne:async({where}:any)=>movements.find(row=>matches(row,where))??null,

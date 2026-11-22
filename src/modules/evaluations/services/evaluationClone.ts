@@ -19,6 +19,7 @@ import {
 
 export interface CloneContext {
     userId: string;
+    structureId: string;
 }
 
 /** Copia una riga: rimuove id/timestamps, applica una trasformazione e crea la nuova riga. */
@@ -58,7 +59,7 @@ export async function cloneEvaluation(schema: string, sourceId: string, ctx: Clo
     const newEvaluation = await Evaluation.schema(schema).create({
         patientId: source.get('patientId') as string,
         userId: ctx.userId,
-        structureId: (source.get('structureId') as string | null) ?? null,
+        structureId: ctx.structureId,
         date: new Date(),
         title: sourceTitle ? `Copia di ${sourceTitle}` : null,
         notes: (source.get('notes') as string | null) ?? null,

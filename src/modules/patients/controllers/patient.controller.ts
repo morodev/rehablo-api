@@ -12,6 +12,7 @@ import EventType from '../../agenda/models/eventType.model.js';
 import EventTypeStructure from '../../agenda/models/eventTypeStructure.model.js';
 import { itemAvailableInStructure } from '../../products-services/services/structureAvailability.service.js';
 import { boundedInteger, normalizeSearchQuery, searchTokens } from '../../../utils/search.js';
+import { normalizePatientVisibleStructureIds, patientVisibilityWhere } from '../utils/patientVisibility.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -46,12 +47,10 @@ function hasExpectedPrivacyDocumentExtension(fileName: string, mimeType: string)
 /**
  * Campi usati per il filtro row-level RBAC.
  * `userId` resta esclusivamente l'autore dell'anagrafica; la visibilità è determinata
- * dalla sede. I record legacy senza sede non vengono esposti agli operatori.
+ * dalle sedi autorizzate. structureId conserva la sede di origine.
  */
 const PATIENT_SCOPE_FIELDS = {
     ownerField: 'userId',
-    structureField: 'structureId',
-    includeUnassigned: false
 };
 
 const MUTABLE_PATIENT_FIELDS = [
@@ -149,8 +148,20 @@ function sanitizePatientColor(payload: Record<string, unknown>): string | null {
 
 function activePatientWhere(req: Request): Record<string | symbol, unknown> {
     return {
-        [Op.and]: [scopeWhere(req, PATIENT_SCOPE_FIELDS), { archivedAt: null }]
+        [Op.and]: [scopeWhere(req, PATIENT_SCOPE_FIELDS), patientVisibilityWhere(req.access?.structureId), { archivedAt: null }]
     };
+}
+
+async function validatePatientVisibility(req: Request, value: unknown): Promise<string[] | null> {
+    const ids = normalizePatientVisibleStructureIds(value);
+    if (ids) {
+        const tenantId = req.user?.tid ?? req.user?.tenants?.[0]?.id;
+        const count = tenantId ? await Structure.count({where: {id: {[Op.in]: ids}, tenantId}}) : 0;
+        if (count !== ids.length) {
+            throw Object.assign(new Error('Una o più sedi selezionate non appartengono al centro'), {statusCode: 422});
+        }
+    }
+    return ids;
 }
 
 function fiscalCodePresent(): Record<string | symbol, unknown> {
@@ -274,6 +285,8 @@ export const savePatient = asyncHandler(async (req: Request, res: Response) => {
     }
 
     const payload = sanitizePatientPayload(req.body);
+    payload.visibleStructureIds = await validatePatientVisibility(req,
+        Object.prototype.hasOwnProperty.call(req.body ?? {}, 'visibleStructureIds') ? req.body.visibleStructureIds : null);
     if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'defaultEventTypeId')) {
         const error = await validatePatientDefaultEventType(schema, req.body.defaultEventTypeId, structureId);
         if (error) return sendErrorResponse(res, error.status, error.message);
@@ -411,6 +424,11 @@ export const update = asyncHandler(async (req: Request, res: Response) => {
     }
 
     const payload = sanitizePatientPayload(req.body.contact ?? req.body);
+    // Like appointment preferences, visibility changes are explicit siblings of contact.
+    // A stale contact object must not undo a newer restriction.
+    if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'visibleStructureIds')) {
+        payload.visibleStructureIds = await validatePatientVisibility(req, req.body.visibleStructureIds);
+    }
     // Explicit sibling field: stale full contact objects still cannot overwrite this preference.
     if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'contact')
         && Object.prototype.hasOwnProperty.call(req.body ?? {}, 'defaultEventTypeId')) {
@@ -461,7 +479,9 @@ export const update = asyncHandler(async (req: Request, res: Response) => {
         return sendErrorResponse(res, 404, 'Paziente non trovato');
     }
 
-    const updatedPatient = await Patient.schema(schema).findOne({ where: { id, ...activePatientWhere(req) } });
+    // The actor may intentionally remove the current site. Return the saved snapshot once;
+    // subsequent reads still enforce the new visibility.
+    const updatedPatient = await Patient.schema(schema).findOne({ where: { id, archivedAt: null } });
     return sendSuccessResponse(res, 200, updatedPatient, 'Paziente aggiornato correttamente');
 });
 

@@ -1,9 +1,12 @@
+import {invoiceAccessWhere, invoicePatientWhere} from '../services/invoiceAccess.service.js';
+import {patientVisibilityWhere, patientVisibleInStructure} from '../../patients/utils/patientVisibility.js';
+import {agendaOperationalScope} from '../../agenda/services/agendaOperationalScope.js';
 import {ContributionPolicy, contributionPolicy, SocialSecurityPricingMode} from '../utils/socialSecurity.js';
 import { Request, Response } from 'express';
 import { Op, fn, col, where as sequelizeWhere } from 'sequelize';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
-import { getGrantedPermissions, getSelectedStructureId, getUserId, patientScopeWhere, scopeWhere } from '../../../middleware/rbac.js';
+import { getGrantedPermissions, getSelectedStructureId, getUserId } from '../../../middleware/rbac.js';
 import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import { sequelize } from '../../../config/database.js';
 import Invoice from '../models/invoice.model.js';
@@ -48,11 +51,6 @@ import {beginFinancialOperation, financialOperationKey} from '../../administrati
 import {InvoicePaymentCreateOptions} from '../../administration/services/invoicePaymentTreasury.service.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const AGENDA_SCOPE_FIELDS = {
-    ownerField: 'calendarId',
-    structureField: 'structureId',
-    includeUnassigned: false
-};
 
 /**
  * NOTA SULL'INTEGRITÀ REFERENZIALE: in questa architettura multi-tenant, `Invoice`/`InvoiceProduct`/
@@ -289,13 +287,14 @@ function invoiceMatchesSearch(invoice: Record<string, any>, queryValue: unknown)
 }
 
 async function attachInvoicePatients(
-    schema: string,
+    req: Request,
     invoices: Array<Record<string, any>>
 ): Promise<Array<Record<string, any>>> {
+    const schema = req.tenantSchema!;
     const patientIds = [...new Set(invoices.map((invoice) => invoice.patientID).filter(Boolean))] as string[];
     const patients = patientIds.length
         ? await Patient.schema(schema).findAll({
-            where: { id: { [Op.in]: patientIds } },
+            where: { id: { [Op.in]: patientIds }, ...patientVisibilityWhere(req.access?.structureId) },
             attributes: ['id', 'name', 'surname', 'fiscalCode'],
             raw: true
         })
@@ -303,7 +302,10 @@ async function attachInvoicePatients(
     const byId = new Map(patients.map((patient: any) => [patient.id, patient]));
     return invoices.map((invoice): Record<string, any> => ({
         ...invoice,
-        patient: byId.get(invoice.patientID) ?? null
+        patient: byId.get(invoice.patientID) ?? (invoice.recipient ? {
+            id: invoice.patientID, name: invoice.recipient.firstName ?? invoice.recipient.businessName,
+            surname: invoice.recipient.lastName, fiscalCode: invoice.recipient.taxCode
+        } : null)
     }));
 }
 
@@ -323,7 +325,7 @@ export const findEligibleAppointments = asyncHandler(async (req: Request, res: R
     }
 
     const patient = await Patient.schema(schema).findOne({
-        where: { [Op.and]: [{ id: patientId }, patientScopeWhere(req, schema, 'id')] },
+        where: { id: patientId, ...invoicePatientWhere(req) },
         attributes: ['id']
     });
     if (!patient) {
@@ -337,7 +339,7 @@ export const findEligibleAppointments = asyncHandler(async (req: Request, res: R
                 { [Op.or]: [{ recurrence: null }, { recurrence: '' }] },
                 { status: { [Op.in]: ['COMPLETED', 'completed'] } },
                 { invoiceId: null },
-                scopeWhere(req, AGENDA_SCOPE_FIELDS)
+                agendaOperationalScope(req)
             ]
         },
         order: [['start', 'DESC']]
@@ -726,14 +728,14 @@ export const saveInvoice = asyncHandler(async (req: Request, res: Response) => {
             where: {
                 [Op.and]: [
                     { id: invoiceFields.patientID },
-                    patientScopeWhere(req, schema, 'id')
+                    invoicePatientWhere(req)
                 ]
             }
         });
         if (!patient) {
             return sendErrorResponse(res, 404, 'Paziente non trovato');
         }
-        invoiceStructureId = patient.get('structureId') as string | null;
+        invoiceStructureId = req.access?.structureId ?? null;
         if (patient.get('stsOppositionToDataSending')) {
             stsExcluded = true;
         }
@@ -756,7 +758,7 @@ export const saveInvoice = asyncHandler(async (req: Request, res: Response) => {
             const paymentRequest = Object.assign(Object.create(req), {access: {...req.access,
                 resource: 'payment', action: 'create', scope: paymentScope, structureId: selected, userId: getUserId(req)}});
             const payablePatient = invoiceFields.patientID ? await Patient.schema(schema).findOne({where: {[Op.and]: [
-                {id: invoiceFields.patientID, structureId: selected}, patientScopeWhere(paymentRequest, schema, 'id')
+                {id: invoiceFields.patientID}, invoicePatientWhere(paymentRequest)
             ]}}) : null;
             if (!payablePatient) return sendErrorResponse(res, 403, 'Non puoi registrare incassi per questo paziente');
         }
@@ -788,7 +790,7 @@ export const saveInvoice = asyncHandler(async (req: Request, res: Response) => {
         const operation = paidIntent ? await beginFinancialOperation(req, 'INVOICE_CREATE_PAID', invoiceStructureId ?? '', t) : null;
         if (operation?.replay) {
             const previous = await InvoiceScoped.findOne({where: {id: operation.replay.invoiceId,
-                ...patientScopeWhere(req, schema, 'patientID')}, transaction: t});
+                ...invoiceAccessWhere(req, schema)}, transaction: t});
             if (!previous) treasuryError('La fattura non è più accessibile', 404);
             return {kind: 'created', invoice: previous} as const;
         }
@@ -802,7 +804,7 @@ export const saveInvoice = asyncHandler(async (req: Request, res: Response) => {
             // Tutti gli appuntamenti vengono bloccati nello stesso ordine: oltre a rendere atomico
             // il controllo evita deadlock fra due richieste concorrenti con selezioni sovrapposte.
             agendaEvents = await AgendaEvent.schema(schema).findAll({
-                where: { id: { [Op.in]: agendaEventIds }, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) },
+                where: { id: { [Op.in]: agendaEventIds }, ...agendaOperationalScope(req) },
                 order: [['id', 'ASC']],
                 transaction: t,
                 lock: t.LOCK.UPDATE
@@ -1195,8 +1197,8 @@ export const findAllInvoices = asyncHandler(async (req: Request, res: Response) 
     }
 
     const rows = await InvoiceScoped.findAll({
-        // Le fatture non hanno un proprietario: l'ampiezza si eredita dai pazienti visibili.
-        where: patientScopeWhere(req, schema, 'patientID'),
+        // Il documento conserva la propria sede anche quando cambia la visibilità dell'anagrafica.
+        where: invoiceAccessWhere(req, schema),
         include: [
             { model: InvoiceProductScoped, as: 'products' },
             { model: InvoiceServiceScoped, as: 'services' },
@@ -1205,7 +1207,7 @@ export const findAllInvoices = asyncHandler(async (req: Request, res: Response) 
         order
     });
 
-    const allInvoices = await attachInvoicePatients(schema, await decorateInvoicesWithPayments(schema, rows));
+    const allInvoices = await attachInvoicePatients(req, await decorateInvoicesWithPayments(schema, rows));
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Rome' });
     const next7 = new Date(Date.parse(`${today}T12:00:00.000Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
     const matchesNonMonthFilters = (invoice: Record<string, any>) => {
@@ -1279,12 +1281,12 @@ export const searchInvoices = asyncHandler(async (req: Request, res: Response) =
     const schema = req.tenantSchema!;
     const { InvoiceScoped, InvoiceAgendaEventScoped } = getScopedModels(schema);
     const invoices = await InvoiceScoped.findAll({
-        where: patientScopeWhere(req, schema, 'patientID'),
+        where: invoiceAccessWhere(req, schema),
         include: [{ model: InvoiceAgendaEventScoped, as: 'appointmentLinks' }],
         order: [['emissionDate', 'DESC']]
     });
 
-    const decoratedInvoices = await attachInvoicePatients(schema, await decorateInvoicesWithPayments(schema, invoices));
+    const decoratedInvoices = await attachInvoicePatients(req, await decorateInvoicesWithPayments(schema, invoices));
     return sendSuccessResponse(
         res,
         200,
@@ -1298,7 +1300,7 @@ export const findOneInvoice = asyncHandler(async (req: Request, res: Response) =
     const { InvoiceScoped, InvoiceProductScoped, InvoiceServiceScoped, InvoiceAgendaEventScoped } = getScopedModels(schema);
 
     const invoice = await InvoiceScoped.findOne({
-        where: { id: req.params.invoiceId, ...patientScopeWhere(req, schema, 'patientID') },
+        where: { id: req.params.invoiceId, ...invoiceAccessWhere(req, schema) },
         include: [
             { model: InvoiceProductScoped, as: 'products' },
             { model: InvoiceServiceScoped, as: 'services' },
@@ -1346,7 +1348,7 @@ export const updateInvoice = asyncHandler(async (req: Request, res: Response) =>
     const id = req.params.invoiceId;
 
     const existingInvoice = await InvoiceScoped.findOne({
-        where: { id, ...patientScopeWhere(req, schema, 'patientID') }
+        where: { id, ...invoiceAccessWhere(req, schema) }
     });
     if (!existingInvoice) {
         return sendErrorResponse(res, 404, 'Fattura non trovata');
@@ -1393,7 +1395,7 @@ export const updateInvoice = asyncHandler(async (req: Request, res: Response) =>
         await sequelize.transaction(async transaction => {
             if (existingInvoice.patientID) await lockPatientSettlement(schema, existingInvoice.patientID, transaction);
             const invoice = await InvoiceScoped.findOne({
-                where: { id, ...patientScopeWhere(req, schema, 'patientID') },
+                where: { id, ...invoiceAccessWhere(req, schema) },
                 transaction, lock: transaction.LOCK.UPDATE
             });
             if (!invoice || invoice.status === 'void') return;
@@ -1680,11 +1682,11 @@ export const deleteInvoice = asyncHandler(async (req: Request, res: Response) =>
     const id = req.params.invoiceId;
 
     const result = await sequelize.transaction(async transaction => {
-        const snapshot = await InvoiceScoped.findOne({ where: { id, ...patientScopeWhere(req, schema, 'patientID') }, transaction });
+        const snapshot = await InvoiceScoped.findOne({ where: { id, ...invoiceAccessWhere(req, schema) }, transaction });
         if (!snapshot) return { kind: 'missing' } as const;
         if (snapshot.patientID) await lockPatientSettlement(schema, snapshot.patientID, transaction);
         const removedInvoice = await InvoiceScoped.findOne({
-            where: { id, ...patientScopeWhere(req, schema, 'patientID') }, transaction, lock: transaction.LOCK.UPDATE
+            where: { id, ...invoiceAccessWhere(req, schema) }, transaction, lock: transaction.LOCK.UPDATE
         });
         if (!removedInvoice) return { kind: 'missing' } as const;
         if (removedInvoice.carePackageId) treasuryError('La fattura del pacchetto non può essere eliminata: conserva il collegamento all’acquisto', 409);
@@ -1737,7 +1739,7 @@ export const exportSistemaTS = asyncHandler(async (req: Request, res: Response) 
             documentYear: year,
             stsExcluded: false,
             stsSent: false,
-            ...patientScopeWhere(req, schema, 'patientID')
+            ...invoiceAccessWhere(req, schema)
         },
         include: [{ model: InvoiceProductScoped, as: 'products' }, { model: InvoiceServiceScoped, as: 'services' }]
     });
@@ -1750,14 +1752,24 @@ export const exportSistemaTS = asyncHandler(async (req: Request, res: Response) 
         if (!patientID) continue;
 
         const patient = await Patient.schema(schema).findByPk(patientID);
-        if (!patient || !patient.get('fiscalCode')) continue;
+        if (!patient) continue;
         if (patient.get('stsOppositionToDataSending')) continue;
+        const recipient = invoice.get('recipient');
+        const patientVisible = patientVisibleInStructure(patient, req.access?.structureId);
+        if (patientVisible && !patient.get('fiscalCode')) continue;
+        const fiscalPatient = patientVisible
+            ? patient.get({plain: true})
+            : recipient ? {name: recipient.firstName, surname: recipient.lastName, fiscalCode: recipient.taxCode} : null;
+        if (!fiscalPatient?.fiscalCode) {
+            errors.push(`Fattura ${invoice.get('documentNumber')}/${invoice.get('documentYear')}: destinatario storico non disponibile`);
+            continue;
+        }
 
         try {
             records.push(
                 buildSistemaTSRecord({
                     invoice: invoice.get({ plain: true }) as any,
-                    patient: patient.get({ plain: true }) as any,
+                    patient: {...fiscalPatient, stsOppositionToDataSending: false} as any,
                     tenant: tenant.get({ plain: true }) as any
                 })
             );
@@ -1791,7 +1803,7 @@ async function loadInvoiceFiscalContext(
     const { InvoiceScoped, InvoiceProductScoped, InvoiceServiceScoped } = getScopedModels(schema);
 
     const invoice = await InvoiceScoped.findOne({
-        where: { id: req.params.invoiceId, ...patientScopeWhere(req, schema, 'patientID') },
+        where: { id: req.params.invoiceId, ...invoiceAccessWhere(req, schema) },
         include: [
             { model: InvoiceProductScoped, as: 'products' },
             { model: InvoiceServiceScoped, as: 'services' }
@@ -1812,7 +1824,9 @@ async function loadInvoiceFiscalContext(
         const patient = await Patient.schema(schema).findByPk(plain.patientID);
         if (patient) {
             patientOpposesTs = Boolean(patient.get('stsOppositionToDataSending'));
-            if (!recipient) recipient = buildRecipientSnapshot(patient.get({ plain: true }) as any);
+            if (!recipient && patientVisibleInStructure(patient, req.access?.structureId)) {
+                recipient = buildRecipientSnapshot(patient.get({ plain: true }) as any);
+            }
         }
     }
     if (!recipient) return { ok: false, status: 422, message: 'Destinatario del documento mancante: impossibile determinare l’instradamento.' };

@@ -334,9 +334,9 @@ describe('fiscal invoice scope SQL', () => {
         assert.ok(query.includes('"' + schema + '"."invoices"'));
         assert.doesNotMatch(query, /patientID|IS NULL|__none__/);
     });
-    it('combines structure and patient restrictions for scoped operators', () => {
+    it('keeps issued documents scoped by their frozen site independently of patient sharing', () => {
         const query = sql('structure');
-        assert.match(query, /"patientID" IN \(SELECT "id" FROM/);
+        assert.doesNotMatch(query, /"patientID" IN \(SELECT "id" FROM/);
         assert.match(query, /"invoice"."structureId" =/);
         assert.ok(query.includes(structureId));
     });

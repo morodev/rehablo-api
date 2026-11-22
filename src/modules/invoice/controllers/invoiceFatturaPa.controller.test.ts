@@ -39,7 +39,7 @@ function fixture(t: TestContext) {
         products: [{ id: 'line', productName: 'Bene storico', productPrice: 100, quantity: 1, totalPrice: 100, productVat: '22' }], services: [] });
     const tenant = record({ businessName: 'Studio corrente diverso', VATNumber: '12345678901', taxRegime: 'RF19',
         administrationSettings: { fiscal: {} } });
-    const patient = record({ id: patientId, fiscalCode: 'SYNTHETIC', name: 'Cliente', surname: 'corrente diverso',
+    const patient = record({ id: patientId, visibleStructureIds: null, fiscalCode: 'SYNTHETIC', name: 'Cliente', surname: 'corrente diverso',
         stsOppositionToDataSending: false, address: { address: 'Via Corrente 3', city: 'Roma', zipCode: '00100' } });
     const tx = {};
     const sent: string[] = [];
@@ -60,7 +60,7 @@ function fixture(t: TestContext) {
     });
     const req: any = { tenantSchema: 'rehablo_test', params: { invoiceId }, query: {}, body: {},
         user: { id: 'operator', tid: tenantId, tenants: [{ id: tenantId }] },
-        access: { userId: 'operator', scope: 'tenant', resource: 'invoice', structureId: null },
+        access: { userId: 'operator', scope: 'tenant', resource: 'invoice', structureId: '11111111-1111-4111-8111-111111111111' },
         header: () => 'synthetic-request-key' };
     return { invoice, tenant, patient, sent, req };
 }

@@ -1,6 +1,8 @@
 import {migrateClinicalTenant} from '../modules/clinical/services/clinical.migration.js';
 import {migrateTreasuryClassificationTenant} from './treasuryClassificationMigration.js';
 import {migrateTreasuryAutomationTenant} from './treasuryAutomationMigration.js';
+import {migrateTreasuryTagCategoryTenant} from './treasuryTagCategoryMigration.js';
+import {migratePatientVisibilityTenant} from './patientVisibilityMigration.js';
 import {ensurePersonalTrainerRoleEnum} from '../modules/auth/services/personalTrainerRoleMigration.service.js';
 import type {Sequelize, Transaction} from 'sequelize';
 import {createRequire} from 'node:module';
@@ -11,7 +13,7 @@ import {assertDatabaseReady, readMigrationNames, requiredMigrationNames} from '.
 
 export {requiredMigrationNames} from './migrationStatus.js';
 
-const [initialSchemaName, appointmentRemindersName, quotePackageInvoicesName, activityRecurrencesName, clinicalWorkspaceName, treasuryClassificationName, treasuryAutomationName] = requiredMigrationNames;
+const [initialSchemaName, appointmentRemindersName, quotePackageInvoicesName, activityRecurrencesName, clinicalWorkspaceName, treasuryClassificationName, treasuryAutomationName, treasuryTagCategoryName, patientVisibilityName] = requiredMigrationNames;
 const quotePackageInvoiceLines = createRequire(import.meta.url)('../../migrations/20261031-quote-package-invoice-lines.js');
 const activityRecurrences = createRequire(import.meta.url)('../../migrations/20261031-activity-recurrences.js');
 const reminderStep = legacyBaseline.tenantMigrations.find(step => step.name === '20261028-appointment-reminders-v1')!;
@@ -188,6 +190,33 @@ export async function migrateTreasuryAutomation(database: Sequelize): Promise<vo
     }
 }
 
+async function applyTenantTreasuryTagCategory(database: Sequelize, schema: string, transaction: Transaction, applied: string[]): Promise<void> {
+    if (applied.includes(treasuryTagCategoryName)) return;
+    await migrateTreasuryTagCategoryTenant(database, schema, transaction);
+    await recordTenantMigration(database, schema, treasuryTagCategoryName, transaction);
+}
+
+/** Adds optional catalogue links; existing movement classifications remain unchanged. */
+export async function migrateTreasuryTagCategory(database: Sequelize): Promise<void> {
+    for (const schema of await tenantSchemas(database)) {
+        try {await database.transaction(transaction => provisionTenantSchema(database, schema, transaction));}
+        catch (cause) {throw migrationFailure(`Treasury tag category migration failed for ${schema}`, cause);}
+    }
+}
+
+async function applyTenantPatientVisibility(database: Sequelize, schema: string, transaction: Transaction, applied: string[]) {
+    if (applied.includes(patientVisibilityName)) return;
+    await migratePatientVisibilityTenant(database, schema, transaction);
+    await recordTenantMigration(database, schema, patientVisibilityName, transaction);
+}
+
+export async function migratePatientVisibility(database: Sequelize): Promise<void> {
+    for (const schema of await tenantSchemas(database)) {
+        try {await database.transaction(transaction => provisionTenantSchema(database, schema, transaction));}
+        catch (cause) {throw migrationFailure(`Patient visibility migration failed for ${schema}`, cause);}
+    }
+}
+
 /** Called by the first standard Sequelize CLI migration's up(queryInterface, Sequelize). */
 export async function migrateInitialSchema(database: Sequelize): Promise<void> {
     // Public enum additions must commit before later steps use their new values.
@@ -266,6 +295,8 @@ export async function provisionTenantSchema(database: Sequelize, schema: string,
     await applyTenantClinicalWorkspace(database, schema, transaction, applied);
     await applyTenantTreasuryClassification(database, schema, transaction, applied);
     await applyTenantTreasuryAutomation(database, schema, transaction, applied);
+    await applyTenantTreasuryTagCategory(database, schema, transaction, applied);
+    await applyTenantPatientVisibility(database, schema, transaction, applied);
 }
 
 /** Catch tenants registered by a preceding API after the CLI discovered its tenant list. */

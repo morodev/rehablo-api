@@ -10,6 +10,7 @@ import TenantUser from '../../auth/models/tenantUser.model.js';
 import StructureUser from '../../auth/models/structureUser.model.js';
 import Structure from '../../auth/models/structure.model.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import AgendaEvent from '../../agenda/models/agendaEvent.model.js';
 import {agendaDateBoundary} from '../../agenda/services/agendaSearch.service.js';
 import {textSearchWhere} from '../../../utils/search.js';
@@ -179,7 +180,7 @@ export async function requireActivityLinks(
     if (links.patientId) {
         const scope = resolveGrantedScope(context.permissions, 'patient', 'read');
         const patient = scope ? await Patient.schema(context.schema).findOne({
-            where: {id: links.patientId, tenantId: context.tenantId, structureId: context.structureId, archivedAt: null,
+            where: {id: links.patientId, tenantId: context.tenantId, ...patientVisibilityWhere(context.structureId), archivedAt: null,
                 ...(scope === 'own' ? {userId: context.userId} : {})},
             attributes: ['id'], transaction
         }) : null;
@@ -228,7 +229,7 @@ export async function visibleActivityLinkMetadata(
     const agendaScope = resolveGrantedScope(context.permissions, 'agenda', 'read');
     const [patient, event] = await Promise.all([
         links.patientId && patientScope ? Patient.schema(context.schema).findOne({
-            where: {id: links.patientId, tenantId: context.tenantId, structureId: context.structureId, archivedAt: null,
+            where: {id: links.patientId, tenantId: context.tenantId, ...patientVisibilityWhere(context.structureId), archivedAt: null,
                 ...(patientScope === 'own' ? {userId: context.userId} : {})},
             attributes: ['id', 'name', 'surname'], transaction
         }) : Promise.resolve(null),
@@ -256,7 +257,7 @@ export async function searchActivityPatientLinks(
 ): Promise<{items: ActivityPatientLinkDto[]; total: number; nextOffset: number | null}> {
     const scope = resolveGrantedScope(context.permissions, 'patient', 'read');
     if (!scope) throw new ActivityError('ACTIVITY_FORBIDDEN', 403, 'Non hai il permesso di consultare i pazienti.');
-    const conditions: WhereOptions[] = [{tenantId: context.tenantId, structureId: context.structureId, archivedAt: null,
+    const conditions: WhereOptions[] = [{tenantId: context.tenantId, ...patientVisibilityWhere(context.structureId), archivedAt: null,
         ...(scope === 'own' ? {userId: context.userId} : {})}];
     const search = textSearchWhere(['name', 'surname'], input.query);
     if (search) conditions.push(search);
@@ -313,7 +314,7 @@ export async function visibleActivityLinksForRecords(
     const agendaScope = resolveGrantedScope(context.permissions, 'agenda', 'read');
     const [patients, events] = await Promise.all([
         patientScope && patientIds.length ? Patient.schema(context.schema).findAll({
-            where: {id: {[Op.in]: patientIds}, tenantId: context.tenantId, structureId: context.structureId,
+            where: {id: {[Op.in]: patientIds}, tenantId: context.tenantId, ...patientVisibilityWhere(context.structureId),
                 archivedAt: null, ...(patientScope === 'own' ? {userId: context.userId} : {})},
             attributes: ['id'], raw: true, transaction
         }) : Promise.resolve([]),

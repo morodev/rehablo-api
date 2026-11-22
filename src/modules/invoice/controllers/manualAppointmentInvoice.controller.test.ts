@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {it, type TestContext} from 'node:test';
+import {Op} from 'sequelize';
 import {sequelize} from '../../../config/database.js';
 import Tenant from '../../auth/models/tenant.model.js';
 import Patient from '../../patients/models/patient.model.js';
@@ -20,6 +21,8 @@ const patientId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const eventId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const serviceId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const invoiceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const siteA = '11111111-1111-4111-8111-111111111111';
+const siteB = '22222222-2222-4222-8222-222222222222';
 const record = (data: Record<string, any>): any => ({...data,
     get(key: any) { return typeof key === 'string' ? this[key]
         : Object.fromEntries(Object.entries(this).filter(([, value]) => typeof value !== 'function')); },
@@ -40,7 +43,7 @@ const fiscalExport = (invoice: any) => {
 function fixture(t: TestContext) {
     const tx = {LOCK: {UPDATE: 'UPDATE'}};
     const state: any = {invoice: null, rows: [], links: [], payments: [], transactionCount: 0};
-    const event = record({id: eventId, title: 'Mario Rossi', patientId, patient: {id: patientId},
+    const event = record({id: eventId, title: 'Mario Rossi', patientId, patient: {id: patientId}, structureId: siteB,
         start: '2026-01-03T09:00:00Z', status: 'CONFIRMED', eventTypeId: null,
         appointmentExpectedAmount: '80.00', appointmentNetAmount: '80.00', appointmentVatRate: '0.00',
         appointmentPaymentHistoryKnown: true, appointmentPriceAdjustment: null, invoiceId: null});
@@ -50,7 +53,7 @@ function fixture(t: TestContext) {
         lastDocumentNumberByYear: {}, stampChargedToPatient: false,
         administrationSettings: {fiscal: {stsIssuerType: 'PHYSIOTHERAPIST'}}});
     const patient = record({id: patientId, name: 'Mario', surname: 'Rossi', fiscalCode: 'RSSMRA80A01H501U',
-        structureId: null, stsOppositionToDataSending: false,
+        structureId: siteA, visibleStructureIds: null, stsOppositionToDataSending: false,
         address: 'Via Test 2'});
     t.mock.method(sequelize, 'authenticate', (async () => { throw new Error('Database connections are forbidden'); }) as any);
     t.mock.method(sequelize, 'transaction', (async (work: any) => { state.transactionCount++; return work(tx); }) as any);
@@ -58,7 +61,15 @@ function fixture(t: TestContext) {
         assert.match(sql, /pg_advisory_xact_lock/); assert.equal(options.transaction, tx); return [[], {}];
     }) as any);
     t.mock.method(Tenant, 'findByPk', (async () => tenant) as any);
-    t.mock.method(Patient, 'schema', (() => ({findOne: async () => patient})) as any);
+    const patientMatches = (where: any): boolean => Reflect.ownKeys(where).every(key => {
+        if (key === Op.and) return where[key].every(patientMatches);
+        if (key === Op.or) return where[key].some(patientMatches);
+        const expected = where[key];
+        if (expected && typeof expected === 'object' && Op.contains in expected) return Array.isArray(patient[key])
+            && expected[Op.contains].every((id: string) => patient[key].includes(id));
+        return patient[key] === expected;
+    });
+    t.mock.method(Patient, 'schema', (() => ({findOne: async ({where}: any) => patientMatches(where) ? patient : null})) as any);
     t.mock.method(AgendaEvent, 'schema', (() => ({findAll: async () => [event]})) as any);
     t.mock.method(EventType, 'schema', (() => ({findAll: async () => []})) as any);
     t.mock.method(Product, 'schema', (() => ({findAll: async () => []})) as any);
@@ -86,9 +97,26 @@ function fixture(t: TestContext) {
         body: {patientID: patientId, agendaEventId: eventId, documentType: 'fattura', emissionDate: '2026-01-04',
             status: 'unpaid', manualService: {description: '  Trattamento manuale  ', amount: 60}},
         user: {tenants: [{id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}]},
-        access: {scope: 'tenant', resource: 'invoice', structureId: null}};
-    return {state, event, tenant, req};
+        access: {scope: 'tenant', resource: 'invoice', structureId: siteB}};
+    return {state, event, tenant, req, patient};
 }
+
+it('a shared patient registered in A creates a document frozen in the operational site B', async t => {
+    const f = fixture(t);
+    const result = await run(f.req);
+    assert.equal(result.code, 201, result.message);
+    assert.equal(f.state.invoice.structureId, siteB);
+    assert.equal(f.patient.structureId, siteA);
+});
+
+it('restricting the patient to A denies a new invoice in B and restoring all sites permits it', async t => {
+    const f = fixture(t); f.patient.visibleStructureIds = [siteA];
+    assert.equal((await run(f.req)).code, 404);
+    assert.equal(f.state.invoice, null);
+    f.patient.visibleStructureIds = null;
+    assert.equal((await run(f.req)).code, 201);
+    assert.equal(f.state.invoice.structureId, siteB);
+});
 
 it('creates the chosen amount as a frozen service without catalogue entry and links the original appointment', async t => {
     const f = fixture(t);

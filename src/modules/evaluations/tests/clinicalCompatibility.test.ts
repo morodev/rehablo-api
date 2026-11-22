@@ -8,6 +8,7 @@ import {deleteClinicalRecord} from '../services/clinicalRecordMutations.js';
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {Op} from 'sequelize';
 import {sequelize} from '../../../config/database.js';
 import Evaluation from '../models/evaluation.model.js';
 import Patient from '../../patients/models/patient.model.js';
@@ -22,8 +23,8 @@ import RawFile from '../../measurements/models/rawFile.model.js';
 import {CarePath,CarePathMember,ClinicalRecord,EvaluationPreference} from '../../clinical/models/clinical.model.js';
 import {evaluationCapabilities} from '../services/evaluationGuard.js';
 import {assertClinicalWriteContext,clinicalChanges} from '../services/clinicalWriteGuard.js';
-import {visibleClinicalRows,assertClinicalEvaluationRead,clinicalEvaluationCapabilities} from '../services/clinicalReadGuard.js';
-import {reassessEvaluation,createEvaluation} from '../controllers/evaluation.controller.js';
+import {visibleClinicalRows,visibleClinicalEvaluations,assertClinicalEvaluationRead,clinicalEvaluationCapabilities} from '../services/clinicalReadGuard.js';
+import {reassessEvaluation,createEvaluation,getEvaluations,cloneEvaluationHandler} from '../controllers/evaluation.controller.js';
 import {authorizedIngestion} from '../../measurements/services/authorizedIngestion.service.js';
 import {download} from '../../measurements/controllers/rawFile.controller.js';
 import {localStorageAdapter} from '../../measurements/storage/localStorageAdapter.js';
@@ -55,6 +56,8 @@ test('partial clinical update cannot change patient or evaluation, but accepts i
  const existing=evaluation({value:0});
  assert.throws(()=>clinicalChanges({patientId:ids.peer,value:1},['value'],existing as any));
  assert.deepEqual(clinicalChanges({patientId:ids.patient,evaluationId:null,value:0},['value'],existing as any),{value:0});
+ assert.throws(()=>clinicalChanges({structureId:ids.peer,value:1},['value'],existing as any));
+ assert.deepEqual(clinicalChanges({structureId:ids.structure,value:0},['value'],existing as any),{value:0});
 });
 test('evaluation and patient chain rejects mismatch before any child save',async t=>{
  t.mock.method(Evaluation,'schema',(()=>({findByPk:async()=>evaluation({patientId:ids.peer})})) as any);
@@ -195,11 +198,11 @@ test('legacy clone copies results unchanged while reassessment remains a separat
    create:async(data:any,options:any)=>{assert.equal(options.transaction,transaction);(saved[model.name]??=[]).push(data);return row({...data,id:'copy-'+model.name});}
  })) as any);
  t.mock.method(Evaluation,'schema',(()=>({findByPk:async()=>source,create:async(data:any)=>{saved.Evaluation=[data];return row({...data,id:'copy-evaluation'});}})) as any);
- await cloneEvaluation('fixture',ids.evaluation,{userId:ids.actor},transaction);
+ await cloneEvaluation('fixture',ids.evaluation,{userId:ids.actor,structureId:ids.peer},transaction);
  const symptom=saved[HumanBodySymptom.name][0];
  assert.equal(symptom.value,0);assert.equal(symptom.morningValue,null);assert.equal(symptom.evaluationId,'copy-evaluation');
  assert.equal(saved.Evaluation[0].notes,'Old conclusion');assert.deepEqual(saved.Evaluation[0].configurationSnapshot,{sections:['pain']});
- assert.equal(source.status,'COMPLETED');
+ assert.equal(source.status,'COMPLETED');assert.equal(source.structureId,ids.structure);assert.equal(saved.Evaluation[0].structureId,ids.peer);
 });
 
 test('identical ISO timestamps in legacy update payloads do not reparent or reject a clinical record',()=>{
@@ -211,11 +214,68 @@ test('reassessment uses read access to a completed colleague evaluation and owns
  const source=evaluation({carePathId:ids.path,userId:ids.peer,status:'COMPLETED'});
  t.mock.method(sequelize,'transaction',(async(callback:any)=>callback(transaction)) as any);
  let saved:any;
- t.mock.method(Evaluation,'schema',(()=>({findOne:async({where}:any)=>{assert.equal(where.structureId,ids.structure);assert.equal(where.userId,undefined);return source;},create:async(data:any)=>{saved=data;return evaluation(data);}})) as any);
+ t.mock.method(Evaluation,'schema',(()=>({findOne:async({where}:any)=>{assert.equal(where.structureId,undefined);assert.equal(where.userId,undefined);assert.ok(where.patientId);return source;},create:async(data:any)=>{saved=data;return evaluation(data);}})) as any);
  const req=request({params:{evaluationId:ids.evaluation}});
+ req.access.structureId=ids.peer;req.user.sid=ids.peer;
  req.user.perms=['evaluation:read:structure','evaluation:create:own','evaluation:update:own'];
  const result=await invoke(reassessEvaluation,req);
  assert.equal(result.status,201);assert.equal(saved.userId,ids.actor);assert.equal(saved.notes,null);
+ assert.equal(saved.structureId,ids.peer);assert.equal(source.structureId,ids.structure);assert.equal(source.userId,ids.peer);
+});
+
+test('shared legacy patient creation records the operational site and ignores client provenance',async t=>{
+ t.mock.method(sequelize,'transaction',(async(callback:any)=>callback(transaction)) as any);
+ t.mock.method(Patient,'schema',((schema:string)=>{assert.equal(schema,'fixture');return {findOne:async({where}:any)=>{
+  assert.equal(where.structureId,undefined);assert.equal(where[Op.or][1].visibleStructureIds[Op.contains][0],ids.peer);
+  return row({id:ids.patient,structureId:ids.structure,visibleStructureIds:null});
+ }}}) as any);
+ let saved:any;t.mock.method(Evaluation,'schema',(()=>({create:async(data:any)=>{saved=data;return evaluation(data);}})) as any);
+ const req=request({body:{patientId:ids.patient,structureId:ids.structure,title:'Nuova'}});req.access.structureId=ids.peer;req.user.sid=ids.peer;
+ assert.equal((await invoke(createEvaluation,req)).status,201);assert.equal(saved.structureId,ids.peer);assert.equal(saved.userId,ids.actor);
+});
+
+test('legacy direct and secondary reads deny a restricted patient and missing active site',async t=>{
+ let reads=0;t.mock.method(Patient,'schema',((schema:string)=>{assert.equal(schema,'fixture');return {findOne:async({where}:any)=>{
+  reads++;const site=where[Op.or]?.[1]?.visibleStructureIds?.[Op.contains]?.[0];return site===ids.structure?row({id:ids.patient}):null;
+ },findAll:async()=>[]};}) as any);
+ const req=request();await assertClinicalEvaluationRead(req,evaluation());
+ req.access.structureId=ids.peer;req.user.sid=ids.peer;
+ await assert.rejects(assertClinicalEvaluationRead(req,evaluation()),(error:any)=>error.statusCode===404);
+ t.mock.method(Evaluation,'schema',(()=>({findByPk:async()=>evaluation()})) as any);
+ assert.deepEqual(await visibleClinicalRows(req,[row({evaluationId:ids.evaluation,value:5})]),[]);
+ req.access.structureId=null;delete req.user.sid;
+ await assert.rejects(assertClinicalEvaluationRead(req,evaluation()),(error:any)=>error.statusCode===404);assert.equal(reads,3);
+});
+
+test('legacy lists batch visibility checks while pre-scoped evaluation lists add no per-row query',async t=>{
+ let batchReads=0;
+ t.mock.method(Patient,'schema',(()=>({findAll:async({where}:any)=>{batchReads++;assert.deepEqual(where.id[Op.in],[ids.patient,ids.peer]);return [row({id:ids.patient})];},findOne:async()=>{throw new Error('Per-row patient lookup');}})) as any);
+ const rows=[evaluation(),evaluation({id:ids.document}),evaluation({id:ids.path,patientId:ids.peer})];
+ assert.deepEqual((await visibleClinicalEvaluations(request(),rows)).map(x=>x.id),[ids.evaluation,ids.document]);assert.equal(batchReads,1);
+ assert.equal((await visibleClinicalEvaluations(request(),rows,true)).length,3);assert.equal(batchReads,1);
+});
+
+test('evaluation lists retain explicit patient/status and author within visibility in the tenant schema',async t=>{
+ let emitted='';t.mock.method(Evaluation,'schema',((schema:string)=>{assert.equal(schema,'fixture');return {findAll:async({where}:any)=>{emitted=(sequelize as any).dialect.queryGenerator.whereQuery(where);return [];}};}) as any);
+ const req=request({query:{patientId:ids.patient,status:'COMPLETED'}});assert.equal((await invoke(getEvaluations,req)).status,200);
+ for(const fragment of [`"patientId" = '${ids.patient}'`,`"userId" = '${ids.actor}'`,`"status" = 'COMPLETED'`,'"fixture"."patients"','"visibleStructureIds" IS NULL'])assert.ok(emitted.includes(fragment),fragment);
+ assert.ok(!emitted.includes('"structureId" ='));
+});
+
+test('clone and reassessment cannot use create permission as a substitute for read permission',async()=>{
+ for(const handler of [cloneEvaluationHandler,reassessEvaluation]){const req=request({params:{evaluationId:ids.evaluation}});req.user.perms=['evaluation:create:own'];
+  assert.equal((await invoke(handler,req)).status,404);
+ }
+});
+
+test('cross-site legacy writes preserve author and closure locks and deny hidden patients',async t=>{
+ let current=evaluation();t.mock.method(Evaluation,'schema',(()=>({findByPk:async()=>current})) as any);
+ let allowed=true;t.mock.method(Patient,'schema',(()=>({findOne:async()=>allowed?row({id:ids.patient}):null})) as any);
+ const req=request();req.access.structureId=ids.peer;req.user.sid=ids.peer;
+ await assertClinicalWriteContext(req,{patientId:ids.patient,evaluationId:ids.evaluation},transaction);assert.equal(current.structureId,ids.structure);
+ allowed=false;await assert.rejects(assertClinicalWriteContext(req,{patientId:ids.patient,evaluationId:ids.evaluation},transaction),(e:any)=>e.statusCode===404);
+ allowed=true;current=evaluation({userId:ids.peer});await assert.rejects(assertClinicalWriteContext(req,{patientId:ids.patient,evaluationId:ids.evaluation},transaction));
+ current=evaluation({status:'COMPLETED'});await assert.rejects(assertClinicalWriteContext(req,{patientId:ids.patient,evaluationId:ids.evaluation},transaction),(e:any)=>e.statusCode===409);
 });
 
 test('ordinary evaluation creation still works without touching feature flags or clinical-path membership',async t=>{

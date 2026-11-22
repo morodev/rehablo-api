@@ -8,8 +8,9 @@ import { sequelize } from '../../../config/database.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
 import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
-import { scopeWhere, getGrantedPermissions } from '../../../middleware/rbac.js';
+import {patientResourceScopeWhere, getGrantedPermissions} from '../../../middleware/rbac.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Observation from '../../measurements/models/observation.model.js';
 import { assertEvaluationEditable, assertNotFutureDate, evaluationCapabilities } from '../services/evaluationGuard.js';
 import { cloneEvaluation } from '../services/evaluationClone.js';
@@ -40,11 +41,7 @@ import {
  * Campi per il filtro row-level RBAC: `userId` è il professionista autore della valutazione,
  * `structureId` la sede in cui è stata prodotta (nullable finché non si fa il backfill).
  */
-const EVALUATION_SCOPE_FIELDS = {
-    ownerField: 'userId',
-    structureField: 'structureId',
-    includeUnassigned: false
-};
+const evaluationScope = (req: Request, schema: string) => patientResourceScopeWhere(req, schema);
 
 /**
  * Creates a new evaluation ("valutazione") for a patient. Symptoms, questionnaires, scales and
@@ -74,7 +71,7 @@ export const createEvaluation = asyncHandler(async (req: Request, res: Response)
     const patient = await Patient.schema(schema).findOne({
         where: {
             id: patientId,
-            structureId: req.access?.structureId ?? null,
+            ...patientVisibilityWhere(req.access?.structureId),
             archivedAt: null
         },transaction,lock:transaction.LOCK.SHARE
     });
@@ -82,10 +79,8 @@ export const createEvaluation = asyncHandler(async (req: Request, res: Response)
         throw clinicalInputError('Paziente non trovato',404);
     }
 
-    // Se la struttura non è indicata esplicitamente per questa valutazione, si ricade sulla
-    // struttura di riferimento anagrafico del paziente (necessaria per instradare correttamente
-    // un futuro invio al FSE regionale in base alla Regione della struttura).
-    const resolvedStructureId = patient.get('structureId') as string;
+    // La provenienza di un nuovo atto è la sede operativa, anche se il paziente arriva da un'altra sede.
+    const resolvedStructureId = req.access!.structureId!;
 
     const clinicalContext=await assertClinicalEvaluationContext(req,{carePathId:req.body.carePathId,patientId,templateVersionId:req.body.templateVersionId},transaction);
     return Evaluation.schema(schema).create({
@@ -113,18 +108,17 @@ export const getEvaluations = asyncHandler(async (req: Request, res: Response) =
     const limit = boundedInteger(req.query.limit, 1000, 1, 1000);
 
     let evaluations = await Evaluation.schema(schema).findAll({
-        where: {
+        where: {[Op.and]: [{
             ...(patientId ? { patientId } : {}),
             ...(status ? { status } : {}),
-            ...scopeWhere(req, EVALUATION_SCOPE_FIELDS)
-        },
+        }, evaluationScope(req, schema)]},
         order: [['date', 'DESC']],
         // Con una ricerca il limite va applicato dopo il filtro su paziente e titolo, altrimenti
         // una corrispondenza storica potrebbe sparire solo perché non è fra le ultime righe.
         limit: normalized ? undefined : limit
     });
 
-    evaluations=await visibleClinicalEvaluations(req,evaluations);
+    evaluations=await visibleClinicalEvaluations(req,evaluations,true);
     const patientIds = [...new Set(evaluations.map((evaluation) => evaluation.patientId))];
     const patients = patientIds.length
         ? await Patient.schema(schema).findAll({
@@ -162,7 +156,7 @@ export const getEvaluationById = asyncHandler(async (req: Request, res: Response
     const { evaluationId } = req.params;
 
     const evaluation = await Evaluation.schema(schema).findOne({
-        where: { id: evaluationId, ...scopeWhere(req, EVALUATION_SCOPE_FIELDS) },
+        where: { id: evaluationId, ...evaluationScope(req, schema) },
         include: [
             { model: HumanBodyPoint.schema(schema) },
             { model: HumanBodyArea.schema(schema) },
@@ -222,7 +216,7 @@ export const getEvaluationById = asyncHandler(async (req: Request, res: Response
 export const updateEvaluation = asyncHandler(async (req: Request, res: Response) => {
     const schema=req.tenantSchema!;
     const result=await sequelize.transaction(async transaction=>{
-        const evaluation=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...scopeWhere(req,EVALUATION_SCOPE_FIELDS)},transaction,lock:transaction.LOCK.UPDATE});
+        const evaluation=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...evaluationScope(req,schema)},transaction,lock:transaction.LOCK.UPDATE});
         if(!evaluation) return null;
         await assertClinicalWriteContext(req,{patientId:evaluation.patientId,evaluationId:evaluation.id},transaction);
         assertNotFutureDate(req.body?.date);
@@ -245,16 +239,19 @@ export const updateEvaluation = asyncHandler(async (req: Request, res: Response)
 export const cloneEvaluationHandler = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
     const sourceId = req.params.evaluationId;
+    const readScope=req.user?.isSuperAdmin?'tenant':resolveGrantedScope(getGrantedPermissions(req),'evaluation','read');
+    if(!readScope)return sendErrorResponse(res,404,'Valutazione non trovata');
+    const sourceRequest={...req,access:{...req.access!,scope:readScope}} as Request;
 
     // Si può duplicare solo una valutazione che si ha il diritto di vedere.
     const created = await sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ }, async transaction => {
         const source = await Evaluation.schema(schema).findOne({
-            where: { id: sourceId, ...scopeWhere(req, EVALUATION_SCOPE_FIELDS) }, transaction
+            where: { id: sourceId, ...evaluationScope(sourceRequest, schema) }, transaction
         });
         if (!source) return null;
         await assertClinicalEvaluationRead(req,source,transaction);
         if(source.carePathId) await assertClinicalEvaluationContext(req,{carePathId:source.carePathId,patientId:source.patientId},transaction);
-        return cloneEvaluation(schema, sourceId, { userId: req.user!.id }, transaction);
+        return cloneEvaluation(schema, sourceId, { userId: req.user!.id, structureId: req.access!.structureId! }, transaction);
     });
     if (!created) {
         return sendErrorResponse(res, 404, 'Valutazione non trovata');
@@ -267,7 +264,7 @@ export const cloneEvaluationHandler = asyncHandler(async (req: Request, res: Res
 export const deleteEvaluation = asyncHandler(async (req: Request, res: Response) => {
     const schema=req.tenantSchema!;
     const removed=await sequelize.transaction(async transaction=>{
-        const evaluation=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...scopeWhere(req,EVALUATION_SCOPE_FIELDS)},transaction,lock:transaction.LOCK.UPDATE});
+        const evaluation=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...evaluationScope(req,schema)},transaction,lock:transaction.LOCK.UPDATE});
         if(!evaluation) return false;
         await assertClinicalWriteContext(req,{patientId:evaluation.patientId,evaluationId:evaluation.id},transaction);
         if(await TestInstance.schema(schema).count({where:{evaluationId:evaluation.id,humanBodyPointId:{[Op.ne]:null}},transaction}))throw clinicalInputError('La valutazione contiene test collegati: conserva lo storico',409);
@@ -291,14 +288,14 @@ export const reassessEvaluation = asyncHandler(async (req: Request,res: Response
     if(!readScope)return sendErrorResponse(res,404,'Valutazione non trovata');
     const sourceRequest={...req,access:{...req.access!,scope:readScope}} as Request;
     const created=await sequelize.transaction(async transaction=>{
-        const source=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...scopeWhere(sourceRequest,EVALUATION_SCOPE_FIELDS)},transaction,lock:transaction.LOCK.SHARE});
+        const source=await Evaluation.schema(schema).findOne({where:{id:req.params.evaluationId,...evaluationScope(sourceRequest,schema)},transaction,lock:transaction.LOCK.SHARE});
         if(!source) return null;
-        const patient=await Patient.schema(schema).findOne({where:{id:source.patientId,structureId:req.access?.structureId??null,archivedAt:null},transaction});
+        const patient=await Patient.schema(schema).findOne({where:{id:source.patientId,...patientVisibilityWhere(req.access?.structureId),archivedAt:null},transaction});
         if(!patient) return null;
         await assertClinicalEvaluationRead(req,source,transaction);
         if(source.carePathId) await assertClinicalEvaluationContext(req,{carePathId:source.carePathId,patientId:source.patientId,},transaction);
         return Evaluation.schema(schema).create({
-            patientId:source.patientId,userId:req.user!.id,structureId:source.structureId,
+            patientId:source.patientId,userId:req.user!.id,structureId:req.access!.structureId!,
             date:new Date(),title:req.body?.title??source.title,status:'DRAFT',notes:null,
             parentEvaluationId:source.id,publishedToPatient:false,
             carePathId:source.carePathId??null,clinicalVisibility:source.clinicalVisibility??null,templateVersionId:source.templateVersionId??null,

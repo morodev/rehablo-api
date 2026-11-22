@@ -1,9 +1,10 @@
 import {Request} from 'express';
 import {literal, Model, Op, Transaction} from 'sequelize';
-import {getGrantedPermissions, getSelectedStructureId, getUserId, patientScopeWhere} from '../../../middleware/rbac.js';
+import {getGrantedPermissions, getSelectedStructureId, getUserId} from '../../../middleware/rbac.js';
 import {Action, Resource, resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import {sequelize} from '../../../config/database.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilitySql, patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Service from '../../products-services/models/service.model.js';
 import ServiceStructure from '../../products-services/models/serviceStructure.model.js';
 import {availabilityWhere} from '../../products-services/services/structureAvailability.service.js';
@@ -35,10 +36,11 @@ export function packagePatientWhere(req: Request, resource: Resource = 'care_pac
     return {[Op.and]: [packagePatientScope(scoped), {structureId}]};
 }
 function packagePatientScope(req: Request, field = 'patientId') {
-    if (req.access?.scope !== 'own') return patientScopeWhere(req, req.tenantSchema!, field);
-    const schema = req.tenantSchema!, userId = packageUuid(getUserId(req)), structureId = packageSelectedStructure(req);
+    const schema = req.tenantSchema!, structureId = packageSelectedStructure(req);
     if (!/^rehablo_[a-z0-9]+$/i.test(schema)) treasuryError('Contesto non valido', 403);
-    return {[field]: {[Op.in]: literal(`(SELECT p."id" FROM "${schema}"."patients" p WHERE p."structureId" = '${structureId}'
+    if (req.access?.scope !== 'own') return {[field]: {[Op.in]: literal(`(SELECT "id" FROM "${schema}"."patients" WHERE ${patientVisibilitySql(structureId)})`)}};
+    const userId = packageUuid(getUserId(req));
+    return {[field]: {[Op.in]: literal(`(SELECT p."id" FROM "${schema}"."patients" p WHERE ${patientVisibilitySql(structureId, 'p')}
         AND (p."userId" = '${userId}' OR EXISTS (SELECT 1 FROM "${schema}"."agenda_events" a
         WHERE a."calendarId" = '${userId}' AND a."structureId" = '${structureId}'
         AND (a."patientId" = p."id" OR a."patient"->>'id' = p."id"::text))))`)}};
@@ -53,8 +55,8 @@ export async function packagePatient(req: Request, id: unknown, resource: Resour
     const patientId = packageUuid(id, 'Paziente'), scoped = packageAccessRequest(req, resource, action);
     const patient = await Patient.schema(req.tenantSchema!).findOne({where: {[Op.and]: [{id: patientId},
         packagePatientScope(scoped, 'id'),
-        {structureId: packageSelectedStructure(req)}]}, transaction});
-    if (!patient || !patient.get('structureId')) treasuryError('Paziente non disponibile nella sede', 404);
+        patientVisibilityWhere(packageSelectedStructure(req))]}, transaction});
+    if (!patient) treasuryError('Paziente non disponibile nella sede', 404);
     return patient;
 }
 export async function scopedCarePackage(req: Request, id: unknown, transaction?: Transaction, lock = false): Promise<Model> {
@@ -148,7 +150,7 @@ export function packageOriginReadWhere(req: Request, mode: 'all' | 'catalog' | '
     return {[Op.or]: branches};
 }
 export function packagePatientIdentityWhere(req: Request, resource: Resource, action: Action) {
-    return {[Op.and]: [packagePatientScope(packageAccessRequest(req, resource, action), 'id'), {structureId: packageSelectedStructure(req)}]};
+    return {[Op.and]: [packagePatientScope(packageAccessRequest(req, resource, action), 'id'), patientVisibilityWhere(packageSelectedStructure(req))]};
 }
 export async function scopedReadableCarePackage(req: Request, id: unknown, transaction?: Transaction, lock = false): Promise<Model> {
     const pack = await CarePackage.schema(req.tenantSchema!).findOne({where: {[Op.and]: [{id: packageUuid(id, 'Pacchetto')}, packageOriginReadWhere(req)]},

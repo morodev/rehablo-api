@@ -7,10 +7,9 @@ export function canAccessAppointmentFinance(req: Request, event: Record<string, 
     if (req.user?.actor === 'patient') return false;
     const scope = req.user?.isSuperAdmin ? 'tenant' : resolveGrantedScope(getGrantedPermissions(req), resource, action);
     if (!scope) return false;
-    if (scope === 'tenant') return true;
     const selected = getSelectedStructureId(req);
     if (!selected || event.structureId !== selected) return false;
-    return scope === 'structure' || event.calendarId === getUserId(req);
+    return scope === 'tenant' || scope === 'structure' || event.calendarId === getUserId(req);
 }
 
 /** A reusable appointment type can set future prices across a site, never an own-calendar right. */

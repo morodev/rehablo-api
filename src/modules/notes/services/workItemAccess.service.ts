@@ -1,5 +1,6 @@
 import {Request} from 'express';
-import {Op, Transaction} from 'sequelize';
+import {literal, Op, Transaction} from 'sequelize';
+import {patientVisibilitySql} from '../../patients/utils/patientVisibility.js';
 import {getCurrentTenantId} from '../../../middleware/auth.js';
 import {getGrantedPermissions} from '../../../middleware/rbac.js';
 import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
@@ -92,6 +93,19 @@ export async function assignedNoteIds(schema: string, userId: string): Promise<s
 export async function assignedReminderIds(schema: string, userId: string): Promise<string[]> {
     const rows = await ReminderAssignment.schema(schema).findAll({where: {userId}, attributes: ['reminderId'], raw: true});
     return (rows as any[]).map(row => row.reminderId);
+}
+
+/** Patient-linked clinical notes follow the shared chart; personal and operational notes remain in their site. */
+export function noteRecordWhere(req: Request): Record<string | symbol, unknown> {
+    const structureId = req.access?.structureId;
+    if (!structureId) return {[Op.and]: literal('1=0')};
+    const schema = req.tenantSchema!;
+    if (!/^[a-z0-9_]+$/i.test(schema)) throw new Error('Contesto note non valido');
+    return {[Op.or]: [
+        {structureId, type: {[Op.ne]: 'CLINICAL'}},
+        {structureId, type: 'CLINICAL', patientId: null},
+        {type: 'CLINICAL', patientId: {[Op.in]: literal(`(SELECT "id" FROM "${schema}"."patients" WHERE ${patientVisibilitySql(structureId)})`)}}
+    ]};
 }
 
 export async function visibleNoteWhere(req: Request, preloadedAssignedIds?: string[]): Promise<Record<symbol, unknown>> {

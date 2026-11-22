@@ -4,7 +4,7 @@ import {Op} from 'sequelize';
 import {sequelize} from '../../../config/database.js';
 import {TreasuryCategory,TreasuryCategoryDefault,TreasuryCategorySnapshot,TreasuryClassification,TreasuryMovementTag,TreasuryTag} from '../models/treasuryClassification.model.js';
 import {allocateTreasuryAmount,allocateTreasuryIncrement,choiceShares,normalizeTreasuryClassificationChoice} from './treasuryAutomation.policy.js';
-import {assertTreasuryClassificationChoice,classifyTreasuryMovement,copyTreasuryClassification,invoiceTreasuryLineAmounts,previewPaymentClassification,previewTreasuryHistory,saveSourceTreasuryDefault,treasuryCategoryOptions} from './treasuryAutomation.service.js';
+import {applyTreasuryHistory,assertTreasuryClassificationChoice,classifyTreasuryMovement,copyTreasuryClassification,invoiceTreasuryLineAmounts,previewPaymentClassification,previewTreasuryHistory,saveSourceTreasuryDefault,treasuryCategoryOptions} from './treasuryAutomation.service.js';
 import {categoryAnalysis,classificationFilters,matchesClassification} from './treasuryClassification.service.js';
 import {migrateTreasuryAutomationTenant} from '../../../database/treasuryAutomationMigration.js';
 
@@ -16,7 +16,7 @@ function fixture(t:TestContext){
     const rows:any={categories:[{id:catA,name:'Fisioterapia',direction:'IN',isActive:true},{id:catB,name:'Prodotti',direction:'IN',isActive:true}],defaults:[],snapshots:[],classifications:[],tags:[],links:[],movements:[],sources:{
         services:[{id:service,name:'Visita'}],event_types:[{id:eventType,linkedServiceId:service,title:'Visita'}],agenda_events:[{id:event,eventTypeId:eventType,structureId:site,calendarId:user,appointmentExpectedAmount:'80.00'}],
         invoices:[{id:invoice,structureId:site,invoiceTotal:100,invoiceNet:100,invoiceVAT:0}],invoice_services:[],invoice_products:[],invoice_agenda_events:[],invoice_payments:[],care_packages:[],expenses:[],package_templates:[],products:[]}};
-    const writes:any[]=[],queries:string[]=[];
+    const writes:any[]=[],queries:string[]=[],reads:any[]=[];
     const match=(row:any,where:any):boolean=>Reflect.ownKeys(where??{}).every(key=>{
         if(key===Op.or)return where[key].some((term:any)=>match(row,term));
         if(key===Op.and)return where[key].every((term:any)=>match(row,term));
@@ -30,7 +30,7 @@ function fixture(t:TestContext){
         t.mock.method(model,'schema',((asked:string)=>{assert.equal(asked,schema);return {
             findByPk:async(id:string)=>{const row=rows[kind].find((item:any)=>(item.id??item.movementId)===id);return row?wrap(row,kind):null;},
             findOne:async(options:any)=>{const row=rows[kind].find((item:any)=>match(item,options.where));return row?wrap(row,kind):null;},
-            findAll:async(options:any={})=>rows[kind].filter((item:any)=>match(item,options.where)).map((row:any)=>wrap(row,kind)),
+            findAll:async(options:any={})=>{reads.push({kind,options});return rows[kind].filter((item:any)=>match(item,options.where)).map((row:any)=>wrap(row,kind));},
             create:async(value:any,options:any)=>{assert.equal(options.transaction,tx);rows[kind].push(structuredClone(value));writes.push({kind,value});return wrap(rows[kind].at(-1),kind);},
             upsert:async(value:any,options:any)=>{assert.equal(options.transaction,tx);const existing=rows[kind].find((row:any)=>row.sourceKind===value.sourceKind&&row.sourceId===value.sourceId);if(existing)Object.assign(existing,value);else rows[kind].push({...value});writes.push({kind,value});},
             destroy:async(options:any)=>{rows[kind]=rows[kind].filter((item:any)=>!match(item,options.where));},
@@ -52,7 +52,7 @@ function fixture(t:TestContext){
     }) as any);
     t.mock.method(sequelize,'transaction',(async(callback:any)=>callback(tx)) as any);
     const req:any={tenantSchema:schema,user:{id:user,perms:['payment:create:structure','treasury:update:structure'],structureId:site},access:{scope:'structure',structureId:site},query:{},params:{},body:{}};
-    return {rows,writes,queries,req};
+    return {rows,writes,queries,reads,req};
 }
 describe('treasury automation allocation policy',()=>{
     it('conserves cents across repeated partial payments and carries rounding to later receipts',()=>{
@@ -196,6 +196,82 @@ describe('automatic classification transaction',()=>{
         assert.equal(f.rows.classifications.length,2);assert.deepEqual(f.rows.classifications[1].allocations,f.rows.classifications[0].allocations);assert.equal(f.rows.links.length,2);
     });
 });
+describe('linked category tags on new movements',()=>{
+    it('defaults only active tags linked to the selected category under the creation transaction',async t=>{
+        const f=fixture(t);f.rows.tags.push(
+            {id:uuid(40),name:'Progetto',businessCategoryId:catA,isActive:true},
+            {id:uuid(41),name:'Sala',businessCategoryId:catA,isActive:true},
+            {id:uuid(42),businessCategoryId:catA,isActive:false},
+            {id:uuid(43),businessCategoryId:catB,isActive:true},
+            {id:uuid(44),businessCategoryId:null,isActive:true});
+        await classifyTreasuryMovement({schema,movementId:uuid(20),amount:80,direction:'IN',actorId:user,classification:{businessCategoryId:catA}},tx);
+        assert.deepEqual(f.rows.links.map((row:any)=>row.tagId),[uuid(40),uuid(41)]);
+        const read=f.reads.find(read=>read.kind==='tags');
+        assert.equal(read.options.transaction,tx);assert.equal(read.options.lock,tx.LOCK.UPDATE);
+        assert.deepEqual(read.options.where.businessCategoryId[Op.in],[catA]);
+        assert.equal(read.options.where.isActive,true);
+    });
+    it('resolves automatic source categories but lets explicit empty and tags-only choices win',async t=>{
+        const f=fixture(t);f.rows.defaults.push({sourceKind:'SERVICE',sourceId:service,businessCategoryId:catA});
+        f.rows.tags.push({id:uuid(40),businessCategoryId:catA,isActive:true},{id:uuid(41),businessCategoryId:null,isActive:true});
+        const base={schema,amount:80,direction:'IN' as const,actorId:user,source:{kind:'APPOINTMENT' as const,id:event}};
+        await classifyTreasuryMovement({...base,movementId:uuid(20)},tx);
+        await classifyTreasuryMovement({...base,movementId:uuid(21),classification:{tagIds:[]}},tx);
+        await classifyTreasuryMovement({...base,movementId:uuid(22),classification:{tagIds:[uuid(41)]}},tx);
+        await classifyTreasuryMovement({...base,movementId:uuid(23),classification:{businessCategoryId:catA,tagIds:[uuid(41)]}},tx);
+        assert.deepEqual(f.rows.links,[{movementId:uuid(20),tagId:uuid(40)},{movementId:uuid(22),tagId:uuid(41)},{movementId:uuid(23),tagId:uuid(41)}]);
+        assert.ok(f.rows.classifications.every((row:any)=>row.businessCategoryId===catA));
+    });
+    it('unions tags across mixed allocations and excludes categories with no allocated amount',async t=>{
+        const f=fixture(t);f.rows.tags.push({id:uuid(40),businessCategoryId:catA,isActive:true},{id:uuid(41),businessCategoryId:catB,isActive:true},{id:uuid(42),businessCategoryId:null,isActive:true});
+        await classifyTreasuryMovement({schema,movementId:uuid(20),amount:80,direction:'IN',actorId:user,classification:{businessCategoryId:null,allocations:[
+            {businessCategoryId:catA,amount:20},{businessCategoryId:catA,amount:10},{businessCategoryId:catB,amount:40},{businessCategoryId:null,amount:10}]}},tx);
+        assert.deepEqual(f.rows.links.map((row:any)=>row.tagId),[uuid(40),uuid(41)]);
+        assert.equal(f.rows.classifications[0].businessCategoryId,null);
+        f.rows.snapshots.push({sourceKind:'INVOICE',sourceId:invoice,weights:[{businessCategoryId:catA,weight:1},{businessCategoryId:catB,weight:1},{businessCategoryId:null,weight:1}]});
+        await classifyTreasuryMovement({schema,movementId:uuid(21),amount:90,direction:'IN',actorId:user,source:{kind:'INVOICE',id:invoice}},tx);
+        assert.deepEqual(f.rows.links.filter((row:any)=>row.movementId===uuid(21)).map((row:any)=>row.tagId),[uuid(40),uuid(41)]);
+    });
+    it('does not apply linked tags when unclassified or when a creation is replayed',async t=>{
+        const f=fixture(t);f.rows.tags.push({id:uuid(40),businessCategoryId:catA,isActive:true});
+        const base={schema,amount:80,direction:'IN' as const,actorId:user};
+        await classifyTreasuryMovement({...base,movementId:uuid(20),classification:{businessCategoryId:null}},tx);
+        await classifyTreasuryMovement({...base,movementId:uuid(21)},tx);
+        assert.equal(f.rows.links.length,0);assert.equal(f.rows.classifications.length,1);
+        f.rows.classifications.push({movementId:uuid(22),businessCategoryId:catA});
+        const writes=f.writes.length;
+        await classifyTreasuryMovement({...base,movementId:uuid(22),classification:{businessCategoryId:catA}},tx);
+        assert.equal(f.writes.length,writes);assert.equal(f.rows.links.length,0);
+    });
+    it('rejects more than 50 default tags without silently dropping any and accepts an explicit reduced selection',async t=>{
+        const f=fixture(t);f.rows.tags.push(...Array.from({length:51},(_,i)=>({id:uuid(100+i),businessCategoryId:i<25?catA:catB,isActive:true})));
+        const input={schema,movementId:uuid(20),amount:80,direction:'IN' as const,actorId:user,
+            classification:{businessCategoryId:null,allocations:[{businessCategoryId:catA,amount:40},{businessCategoryId:catB,amount:40}]}};
+        await assert.rejects(classifyTreasuryMovement(input,tx),(e:any)=>e.statusCode===422&&/50 tag/.test(e.message));
+        assert.equal(f.rows.classifications.length,0);assert.equal(f.rows.links.length,0);
+        await classifyTreasuryMovement({...input,classification:{...input.classification,tagIds:[uuid(100)]}},tx);
+        assert.deepEqual(f.rows.links,[{movementId:uuid(20),tagId:uuid(100)}]);
+    });
+    it('exposes active tag options in the payment preview without counts or metadata writes',async t=>{
+        const f=fixture(t);f.rows.tags.push({id:uuid(40),name:'Progetto',businessCategoryId:catA,isActive:true},{id:uuid(41),name:'Libero',isActive:true},{id:uuid(42),name:'Archiviato',businessCategoryId:catA,isActive:false});
+        f.req.body={direction:'IN',sources:[{kind:'OPERATION',id:'MANUAL_IN',amount:80}]};
+        const preview=await previewPaymentClassification(f.req);
+        assert.deepEqual(preview.tags,[{id:uuid(40),name:'Progetto',businessCategoryId:catA,isActive:true},{id:uuid(41),name:'Libero',businessCategoryId:null,isActive:true}]);
+        assert.equal(f.writes.length,0);
+    });
+    it('keeps historical category proposals free of newly configured default tags',async t=>{
+        const f=fixture(t);f.rows.defaults.push({sourceKind:'SERVICE',sourceId:service,businessCategoryId:catA});
+        f.rows.tags.push({id:uuid(40),name:'Progetto',businessCategoryId:catA,isActive:true});
+        f.rows.movements.push({id:uuid(20),structureId:site,createdByUserId:user,status:'POSTED',direction:'IN',amount:'80.00',sourceType:'INVOICE_PAYMENT',sourceId:uuid(70)});
+        f.rows.sources.invoice_payments.push({id:uuid(70),agendaEventId:event});
+        const before=structuredClone(f.rows.movements);
+        f.req.body={movementIds:[uuid(20)]};const preview=await previewTreasuryHistory(f.req);
+        f.req.body={proposals:preview.proposals};const result=await applyTreasuryHistory(f.req);
+        assert.deepEqual(result.appliedIds,[uuid(20)]);assert.equal(f.rows.classifications[0].businessCategoryId,catA);
+        assert.equal(f.rows.links.length,0);assert.deepEqual(f.rows.movements,before);
+    });
+});
+
 describe('classification access and projections',()=>{
     it('groups unrounded draft source weights by category before allocating the last cent',async t=>{
         const f=fixture(t);const service2=uuid(60),product=uuid(61);

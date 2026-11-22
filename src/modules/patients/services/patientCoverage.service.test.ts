@@ -17,13 +17,26 @@ import {buildPatientSettlementPosition} from './patientSettlementPolicy.service.
 
 const id = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`;
 const patientId = id(1), structureId = id(2), userId = id(3), tenantId = id(4);
-const context = {patientId, structureId, patient: {id: patientId, structureId, userId: id(5)}};
+const context = {patientId, structureId, patient: {id: patientId, structureId, visibleStructureIds: null as string[] | null, userId: id(5)}};
 const record = (row: Record<string, any>): any => ({get: (key?: unknown) => typeof key === 'string' ? row[key] : row});
 const request = (perms = ['care_package:read:structure', 'quote:read:structure']): any => ({tenantSchema: 'rehablo_test',
     params: {patientId}, query: {}, user: {sub: userId, tid: tenantId, sid: structureId, perms}});
 const pkg = (n: number, extra: Record<string, any> = {}) => ({id: id(n), patientId, structureId, templateId: id(6),
     name: '10 Tecar', serviceId: id(7), serviceName: 'Tecar', purchasedUnits: 10, remainingUnits: 10,
     totalPrice: 400, purchasedAt: '2020-01-01', expiresAt: null, status: 'ACTIVE', ...extra});
+
+it('shows only active-site coverage for a shared patient whose origin is another site', async t => {
+    const f = fixture(t);
+    f.patients[0].structureId = id(99);
+    f.packages.push(pkg(10), pkg(11, {structureId: id(99)}));
+    const resolved = await resolvePatientCoverageContext(request());
+    assert.equal(resolved.structureId, structureId);
+    assert.equal(resolved.patient.structureId, id(99));
+    const result = await patientCoveragePosition(request(), resolved);
+    assert.deepEqual(result.catalog!.map(row => row.id), [id(10)]);
+    f.patients[0].visibleStructureIds = [id(99)];
+    await assert.rejects(resolvePatientCoverageContext(request()), {statusCode: 404});
+});
 
 function fixture(t: TestContext) {
     const packages: any[] = [], credits: any[] = [], ledger: any[] = [], events: any[] = [], quotes: any[] = [];
@@ -41,7 +54,8 @@ function fixture(t: TestContext) {
             if (typeof key !== 'string') return true;
             const actual = row[key];
             if (value && typeof value === 'object') {
-                if (value[Op.in]?.val) return patients.some(patient => patient.id === actual && patient.structureId === structureId
+                if (value[Op.contains]) return Array.isArray(actual) && value[Op.contains].every((id: string) => actual.includes(id));
+                if (value[Op.in]?.val) return patients.some(patient => patient.id === actual && (patient.visibleStructureIds === null || patient.visibleStructureIds.includes(structureId))
                     && (!String(value[Op.in].val).includes('"userId"') || patient.userId === userId
                         || events.some(event => event.calendarId === userId && event.structureId === structureId
                             && (event.patientId ?? event.patient?.id) === actual)));

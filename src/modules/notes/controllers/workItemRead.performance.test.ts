@@ -29,11 +29,12 @@ for (const [label, model, assignment, handler] of [
         t.mock.method(TenantUser, 'findAll', (async () => []) as any);
         t.mock.method(User, 'findAll', (async () => []) as any);
         const result = await run(handler, {query: {assignedToMe: 'true'}, tenantSchema: 'rehablo_test',
-            access: {userId: 'synthetic-user', structureId: 'synthetic-structure'},
+            access: {userId: 'synthetic-user', structureId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001'},
             user: {id: 'synthetic-user', tid: 'synthetic-tenant'}});
         assert.equal(lookups.mock.callCount(), 1, 'filter and visibility must share the same assignment read');
-        const base = filtered[Op.and].find((part: any) => part.structureId);
-        assert.equal(base.structureId, 'synthetic-structure');
+        const base = filtered[Op.and].find((part: any) => part.id);
+        const site = label === 'notes' ? filtered[Op.and].find((part: any) => part[Op.or]?.[0]?.structureId)[Op.or][0].structureId : base.structureId;
+        assert.equal(site, 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001');
         assert.deepEqual(base.id[Op.in], [], 'no assignments must remain an empty selection');
         assert.ok(result);
     });

@@ -3,7 +3,7 @@ import {Op, type Transaction} from 'sequelize';
 import {createHash} from 'node:crypto';
 import {sequelize} from '../../../config/database.js';
 import {getCurrentTenantId} from '../../../middleware/auth.js';
-import {getSelectedStructureId} from '../../../middleware/rbac.js';
+import {getSelectedStructureId,patientVisibilityScopeWhere} from '../../../middleware/rbac.js';
 import Tenant from '../../auth/models/tenant.model.js';
 import TenantUser from '../../auth/models/tenantUser.model.js';
 import StructureUser from '../../auth/models/structureUser.model.js';
@@ -11,6 +11,7 @@ import User from '../../auth/models/user.model.js';
 import {resolveEffectiveRole,getRolePermissions} from '../../auth/rbac/roles.js';
 import {resolveGrantedScope} from '../../auth/rbac/permissions.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Evaluation from '../../evaluations/models/evaluation.model.js';
 import {assertEvaluationEditable,isEvaluationEditable} from '../../evaluations/services/evaluationGuard.js';
 import Observation from '../../measurements/models/observation.model.js';
@@ -19,7 +20,7 @@ import {CarePath,CarePathMember,ClinicalRecord,ClinicalOperation,ClinicalAudit,E
 import type {ClinicalCapabilities,ClinicalVisibility,RecordKind} from '../clinical.types.js';
 import {fail,uuid,text,choice,expectedVersion,validateRecordData,validateTemplate,mayReadRecord,assertPathTransition,comparableKey} from './clinical.policy.js';
 
-export interface ClinicalAccess {path:CarePath;level:ClinicalVisibility;canManageMembers:boolean;canContribute:boolean;userId:string;role:string;}
+export interface ClinicalAccess {path:CarePath;level:ClinicalVisibility;canManageMembers:boolean;canContribute:boolean;userId:string;role:string;structureId:string;}
 const clinicalRoles=['OWNER','THERAPIST','PHYSIATRIST','ORTHOPEDIST','EXTERNAL_COLLABORATOR'];
 const doctors=['PHYSIATRIST','ORTHOPEDIST'];
 const medicalKinds:RecordKind[]=['VISIT','DIAGNOSIS','PRESCRIPTION','REPORT'];
@@ -60,15 +61,15 @@ export async function setClinicalCapabilities(req:Request,body:any){
 export async function loadClinicalPath(req:Request,pathId:string,transaction?:Transaction):Promise<ClinicalAccess>{
  uuid(pathId);const actor=await clinicalActor(req,transaction);
  if(!clinicalRoles.includes(actor.role)&&actor.role!=='PERSONAL_TRAINER')fail('Ruolo non autorizzato','CLINICAL_ACCESS',403);
- const path=await CarePath.schema(req.tenantSchema!).findOne({where:{id:pathId,structureId:actor.structureId},transaction,...(transaction?{lock:transaction.LOCK.UPDATE}:{})});
+ const path=await CarePath.schema(req.tenantSchema!).findOne({where:{id:pathId},transaction,...(transaction?{lock:transaction.LOCK.UPDATE}:{})});
  if(!path)fail('Percorso non trovato','NOT_FOUND',404);
- const patient=await Patient.schema(req.tenantSchema!).findOne({where:{id:path.patientId,structureId:actor.structureId,archivedAt:null},transaction});
+ const patient=await Patient.schema(req.tenantSchema!).findOne({where:{id:path.patientId,...patientVisibilityWhere(actor.structureId),archivedAt:null},transaction});
  if(!patient)fail('Paziente non disponibile','NOT_FOUND',404);
  const member=await CarePathMember.schema(req.tenantSchema!).findOne({where:{carePathId:pathId,userId:actor.userId,revokedAt:null},transaction,...(transaction?{lock:transaction.LOCK.SHARE}:{})});
  if(!member)fail('Percorso non disponibile','NOT_FOUND',404);
  const level:ClinicalVisibility=clinicalRoles.includes(actor.role)&&member.level==='CLINICAL'?'CLINICAL':'OPERATIONAL';
  const canContribute=resolveGrantedScope(actor.permissions,'evaluation','create')!==null||resolveGrantedScope(actor.permissions,'protocol','create')!==null;
- return {path,level,canContribute,canManageMembers:path.ownerUserId===actor.userId,userId:actor.userId,role:actor.role};
+ return {path,level,canContribute,canManageMembers:path.ownerUserId===actor.userId,userId:actor.userId,role:actor.role,structureId:actor.structureId};
 }
 export async function assertClinicalWrite(req:Request,access:ClinicalAccess,transaction?:Transaction,module?:'medical'|'training'){
  const capabilities=await getClinicalCapabilities(req,transaction);
@@ -105,7 +106,7 @@ export async function assertClinicalEvaluationContext(req:Request,body:{carePath
  if(body.templateVersionId){const template=await loadTemplate(req,body.templateVersionId,transaction);
  if(template.status!=='PUBLISHED')fail('Seleziona una versione pubblicata del modello');
  snapshot=clone(template.data);
- }else{const pref=await EvaluationPreference.schema(req.tenantSchema!).findOne({where:{userId:access.userId,structureId:access.path.structureId},transaction});
+ }else{const pref=await EvaluationPreference.schema(req.tenantSchema!).findOne({where:{userId:access.userId,structureId:access.structureId},transaction});
  if(pref)snapshot=clone(pref.data);}
  return {carePathId:access.path.id,clinicalVisibility:access.level,templateVersionId:body.templateVersionId??null,configurationSnapshot:snapshot};
 }
@@ -124,7 +125,8 @@ export async function listPaths(req:Request,patientId?:string){
  const actor=await clinicalActor(req);const caps=await getClinicalCapabilities(req);if(!caps.canRead)fail('Accesso clinico non consentito','CLINICAL_ACCESS',403);
  if(patientId)uuid(patientId);
  const members=await CarePathMember.schema(req.tenantSchema!).findAll({where:{userId:actor.userId,revokedAt:null},attributes:['carePathId']});
- const paths=await CarePath.schema(req.tenantSchema!).findAll({where:{id:{[Op.in]:members.map(m=>m.carePathId)},structureId:actor.structureId,...(patientId?{patientId}:{})},order:[['updatedAt','DESC']],limit:200});
+ const visible=patientVisibilityScopeWhere({...req,access:{resource:'evaluation',action:'read',scope:'structure',userId:actor.userId,structureId:actor.structureId}} as Request,req.tenantSchema!);
+ const paths=await CarePath.schema(req.tenantSchema!).findAll({where:{[Op.and]:[{id:{[Op.in]:members.map(m=>m.carePathId)},...(patientId?{patientId}:{})},visible]},order:[['updatedAt','DESC']],limit:200});
  return Promise.all(paths.map(async path=>pathDto(await loadClinicalPath(req,path.id))));
 }
 export function pathDto(access:ClinicalAccess){return {...plain(access.path),capabilities:{canReadClinical:access.level==='CLINICAL',canContribute:access.canContribute,canManageMembers:access.canManageMembers,canEdit:access.canManageMembers&&access.path.status!=='COMPLETED'}};}
@@ -136,7 +138,7 @@ export async function createPath(req:Request,body:any){
  const kind=choice(body.kind,['REHAB','TRAINING'] as const,'Percorso','REHAB');
  if(kind==='TRAINING'&&!caps.trainingEnabled)fail('Modulo allenamento non abilitato','FEATURE_DISABLED',409);
  if(actor.role==='PERSONAL_TRAINER'&&kind!=='TRAINING')fail('Il personal trainer crea percorsi di allenamento');
- const patient=await Patient.schema(req.tenantSchema!).findOne({where:{id:patientId,structureId:actor.structureId,archivedAt:null},transaction});
+ const patient=await Patient.schema(req.tenantSchema!).findOne({where:{id:patientId,...patientVisibilityWhere(actor.structureId),archivedAt:null},transaction});
  if(!patient)fail('Paziente non trovato','NOT_FOUND',404);
  return withClinicalOperation(req,body.operationId,'create-path',{patientId,title,kind},transaction,async()=>{
  const path=await CarePath.schema(req.tenantSchema!).create({patientId,structureId:actor.structureId,ownerUserId:actor.userId,title,kind,status:'ACTIVE',version:1},{transaction});
@@ -210,7 +212,7 @@ async function validateLinks(req:Request,access:ClinicalAccess,kind:RecordKind,d
  const schema=req.tenantSchema!;
  if(evaluationId){const evaluation=await Evaluation.schema(schema).findByPk(uuid(evaluationId),{transaction});
  if(access.level==='OPERATIONAL'&&evaluation?.clinicalVisibility!=='OPERATIONAL')fail('Valutazione non disponibile','NOT_FOUND',404);
- if(!evaluation||evaluation.patientId!==access.path.patientId||evaluation.structureId!==access.path.structureId||evaluation.carePathId!==access.path.id)fail('La valutazione non appartiene al percorso');
+ if(!evaluation||evaluation.patientId!==access.path.patientId||evaluation.carePathId!==access.path.id)fail('La valutazione non appartiene al percorso');
  await assertEvaluationEditable(schema,evaluationId,access.userId,transaction);}
  else if(evaluatedKinds.includes(kind))fail('La rilevazione richiede una valutazione giornaliera','EVALUATION_REQUIRED');
  for(const [key,expectedKind]of [['problemId','PROBLEM'],['visitId','VISIT']] as const){if(data[key]){
@@ -275,7 +277,7 @@ export async function createRecord(req:Request,pathId:string,kind:RecordKind,bod
  return withClinicalOperation(req,body.operationId,'create-'+kind,{pathId,title,data,evaluationId,visibility},transaction,async()=>{
  if(kind==='SESSION'){const open=await ClinicalRecord.schema(req.tenantSchema!).findAll({where:{carePathId:pathId,authorUserId:access.userId,kind:'SESSION',status:'DRAFT',evaluationId},transaction});const existing=open.find(r=>r.data.programId===data.programId);if(existing)return recordDto(req,existing,access,transaction);}
  if(kind==='FINDING')await storeFindingMeasure(req,access,data,evaluationId!,transaction);
- const record=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:pathId,patientId:access.path.patientId,structureId:access.path.structureId,authorUserId:access.userId,kind,title,visibility,evaluationId,parentId:null,status:['PROBLEM','GOAL'].includes(kind)?'CONFIRMED':'DRAFT',version:1,data},{transaction});
+ const record=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:pathId,patientId:access.path.patientId,structureId:access.structureId,authorUserId:access.userId,kind,title,visibility,evaluationId,parentId:null,status:['PROBLEM','GOAL'].includes(kind)?'CONFIRMED':'DRAFT',version:1,data},{transaction});
  await audit(req,kind+'_CREATED',transaction,pathId,record.id,1);return recordDto(req,record,access,transaction);
  });});}
 export async function updateRecord(req:Request,id:string,kind:RecordKind,body:any){return sequelize.transaction(async transaction=>{
@@ -304,7 +306,7 @@ export async function recordCommand(req:Request,id:string,kind:RecordKind,comman
  if(!['PROGRAM','REPORT','PRESCRIPTION'].includes(kind)||record.status!=='CONFIRMED')fail('Revisione non disponibile');
  const evaluationId=kind==='PROGRAM'?null:uuid(body.evaluationId,'Nuova valutazione')!;
  const data=clone(record.data);await validateLinks(req,access,kind,data,evaluationId,transaction);
- const revision=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:record.carePathId,patientId:record.patientId,structureId:record.structureId,authorUserId:access.userId,kind,title:record.title,visibility:record.visibility,evaluationId,parentId:record.id,status:'DRAFT',version:1,data},{transaction});
+ const revision=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:record.carePathId,patientId:record.patientId,structureId:access.structureId,authorUserId:access.userId,kind,title:record.title,visibility:record.visibility,evaluationId,parentId:record.id,status:'DRAFT',version:1,data},{transaction});
  await audit(req,kind+'_REVISED',transaction,record.carePathId,revision.id,1);return recordDto(req,revision,access,transaction);
  }
  await assertRecordEditable(req,record,access,transaction);

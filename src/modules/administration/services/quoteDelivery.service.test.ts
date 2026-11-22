@@ -205,7 +205,8 @@ describe('quote scope SQL regression', () => {
         const sql = sqlFor('structure');
         assert.ok(sql.includes(`"quote"."structureId" = '${structureId}' AND (`));
         assert.ok(sql.includes('"quote"."patientId" IS NULL OR "quote"."patientId" IN (SELECT'));
-        assert.ok(sql.includes(`FROM "${schema}"."patients" WHERE "structureId" = '${structureId}'`));
+        assert.ok(sql.includes(`FROM "${schema}"."patients" WHERE ("visibleStructureIds" IS NULL`));
+        assert.ok(sql.includes(`ARRAY['${structureId}']::uuid[]`));
         assert.ok(sql.includes(`AND "quote"."id" = '${quoteId}'`));
     });
 
@@ -213,13 +214,14 @@ describe('quote scope SQL regression', () => {
         const sql = sqlFor('own');
         assert.ok(sql.includes(`"quote"."createdByUserId" = '${userId}' AND (`));
         assert.ok(sql.includes('"quote"."patientId" IS NULL OR "quote"."patientId" IN (SELECT'));
-        assert.ok(sql.includes(`FROM "${schema}"."patients" WHERE "userId" = '${userId}'`));
+        assert.ok(sql.includes(`FROM "${schema}"."patients" WHERE ("visibleStructureIds" IS NULL`));
+        assert.ok(sql.includes(`AND "userId" = '${userId}'`));
     });
 
     it('returns no rows when structure scope has no selected structure, including legacy quotes', () => {
         const sql = sqlFor('structure', null);
         assert.ok(sql.includes('WHERE (1=0 AND ('));
-        assert.ok(sql.includes('"quote"."patientId" IS NULL OR 1=0'));
+        assert.ok(sql.includes(`"quote"."patientId" IS NULL OR "quote"."patientId" IN (SELECT "id" FROM "${schema}"."patients" WHERE 1=0)`));
         assert.equal(sql.includes('__none__'), false);
     });
 });

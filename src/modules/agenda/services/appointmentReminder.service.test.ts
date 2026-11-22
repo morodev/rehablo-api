@@ -18,15 +18,18 @@ function row(values: Record<string, any>): any {return {...values,
 function matches(value: Record<string, any>, where: any): boolean {
     return Reflect.ownKeys(where).every(key => {
         if (key === Op.and) return where[key].every((part: any) => matches(value, part));
+        if (key === Op.or) return where[key].some((part: any) => matches(value, part));
         const expected = where[key];
         if (expected && typeof expected === 'object' && Op.in in expected) return expected[Op.in].includes(value[key as string]);
+        if (expected && typeof expected === 'object' && Op.contains in expected) return Array.isArray(value[key as string])
+            && expected[Op.contains].every((part: any) => value[key as string].includes(part));
         return value[key as string] === expected;
     });
 }
 function fixture(t: TestContext) {
     const event = row({id: id(1), patientId: id(2), structureId: id(3), calendarId: id(4),
         status: 'CONFIRMED', start: new Date(Date.now() + 86_400_000).toISOString(), recurrence: null});
-    const patient = row({id: id(2), archivedAt: null, name: 'Mario',
+    const patient = row({id: id(2), archivedAt: null, name: 'Mario', visibleStructureIds: null,
         emails: [{email: 'mario@example.test'}], phoneNumbers: [{phoneNumber: '3331234567', country: 'it'}]});
     const deliveries: any[] = [], sent: any[] = [], queries: any[] = [];
     const req: any = {tenantSchema: 'rehablo_test', params: {agendaEventId: id(1)}, body: {},
@@ -37,7 +40,8 @@ function fixture(t: TestContext) {
         findOne: async (options: any) => {queries.push(options); return matches(event, options.where) ? event : null;},
         findAll: async (options: any) => {queries.push(options); return matches(event, options.where) ? [event] : [];}
     })) as any);
-    t.mock.method(Patient, 'schema', (() => ({findOne: async () => patient, findAll: async () => [patient]})) as any);
+    t.mock.method(Patient, 'schema', (() => ({findOne: async ({where}: any) => matches(patient, where) ? patient : null,
+        findAll: async ({where}: any) => matches(patient, where) ? [patient] : []})) as any);
     t.mock.method(AgendaEventException, 'schema', (() => ({findAll: async () => []})) as any);
     t.mock.method(Structure, 'findOne', (async () => row({id: id(3), name: 'Studio Centro'})) as any);
     t.mock.method(AppointmentReminderDelivery, 'schema', (() => ({
@@ -182,6 +186,22 @@ it('recurring deliveries remain attached to their concrete occurrence', async t 
     assert.ok(result[0].email.lastSentAt);
     assert.equal(result[1].email.lastSentAt, null);
     assert.notEqual(result[0].occurrenceStart, result[1].occurrenceStart);
+});
+
+it('site restriction disables new reminders while the existing appointment remains in the summaries', async t => {
+    const f = fixture(t);
+    f.req.body.appointments = [{eventId: f.event.id}];
+    assert.equal((await appointmentReminderSummaries(f.req))[0].email.available, true);
+    f.patient.visibleStructureIds = [id(99)];
+    const summaries = await appointmentReminderSummaries(f.req);
+    assert.equal(summaries.length, 1);
+    assert.equal(summaries[0].email.unavailableReason, 'Paziente non disponibile');
+    await assert.rejects(sendAppointmentReminderEmail(f.req), /Paziente non disponibile/);
+    await assert.rejects(prepareAppointmentReminderWhatsApp(f.req), /Paziente non disponibile/);
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.deliveries.length, 0);
+    f.patient.visibleStructureIds = null;
+    assert.equal((await appointmentReminderSummaries(f.req))[0].email.available, true);
 });
 
 it('WhatsApp acknowledgements cannot attach another operator delivery or an old patient snapshot', async t => {

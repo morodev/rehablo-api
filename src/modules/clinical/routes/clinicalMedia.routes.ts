@@ -18,6 +18,8 @@ import Patient from '../../patients/models/patient.model.js';
 import User from '../../auth/models/user.model.js';
 import Evaluation from '../../evaluations/models/evaluation.model.js';
 import {assertEvaluationEditable} from '../../evaluations/services/evaluationGuard.js';
+import {getSelectedStructureId} from '../../../middleware/rbac.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 
 const router = Router();
 const upload = multer({storage: multer.memoryStorage(), limits: {fileSize: env.maxUploadSizeMb * 1024 * 1024}}).single('file');
@@ -51,7 +53,7 @@ router.post('/care-paths/:pathId/documents/upload', upload, asyncHandler(async (
                 storagePath = saved.storagePath;
                 const raw = await RawFile.schema(req.tenantSchema!).create({tenantId: getCurrentTenantId(req), originalName, mimeType: mimeType!, sizeBytes: saved.sizeBytes, checksumSha256, storagePath, uploadedBy: access.userId}, {transaction});
                 const record = await ClinicalRecord.schema(req.tenantSchema!).create({
-                    carePathId: access.path.id, patientId: access.path.patientId, structureId: access.path.structureId,
+                    carePathId: access.path.id, patientId: access.path.patientId, structureId: access.structureId,
                     authorUserId: access.userId, kind: 'DOCUMENT', title, status: 'DRAFT', visibility: access.level, version: 1, evaluationId,
                     data: {rawFileId: raw.id, documentType: mimeType!.startsWith('image/') ? 'PHOTO' : mimeType!.startsWith('video/') ? 'VIDEO' : 'DOCUMENT',
                         source: 'UPLOAD', reviewStatus: 'UNREAD', fileName: originalName, mimeType, sizeBytes: saved.sizeBytes, checksumSha256}
@@ -94,7 +96,9 @@ export async function sendClinicalDocument(req: Request, res: Response, record: 
 
 export async function sendClinicalReport(req: Request, res: Response, record: ClinicalRecord) {
     if (record.kind !== 'REPORT' || record.status !== 'CONFIRMED') fail('Referto confermato non disponibile', 'NOT_FOUND', 404);
-    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: record.patientId, structureId: record.structureId}});
+    if(req.user?.actor==='patient'&&req.patientPortalAccess?.patientId!==record.patientId)fail('Paziente non disponibile','NOT_FOUND',404);
+    const patient = await Patient.schema(req.tenantSchema!).findOne({where: {id: record.patientId,
+        ...(req.user?.actor==='patient'?{}:patientVisibilityWhere(getSelectedStructureId(req)))}});
     if (!patient) fail('Paziente non disponibile', 'NOT_FOUND', 404);
     const author = await User.findByPk(record.authorUserId, {attributes: ['name','surname']});
     const patientName = [patient!.get('name'), patient!.get('surname')].filter(Boolean).join(' ');

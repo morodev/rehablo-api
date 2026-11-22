@@ -6,6 +6,8 @@ import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
 import {canAccessAppointmentFinance} from '../services/appointmentFinancialAccess.service.js';
 import { getGrantedPermissions, getUserId, scopeWhere } from '../../../middleware/rbac.js';
+import {agendaOperationalScope} from '../services/agendaOperationalScope.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import { hasPermission } from '../../auth/rbac/permissions.js';
 import { getCurrentTenantId } from '../../../middleware/auth.js';
 import { sendNewEventMail } from '../../../services/email.service.js';
@@ -52,7 +54,7 @@ async function withLockedAttendanceEvent(req: Request, res: Response, id: string
     operation: (event: AgendaEvent | null, transaction: Transaction) => Promise<unknown>): Promise<unknown> {
     const schema = req.tenantSchema!;
     const result = await sequelize.transaction(async transaction => {
-        const where = { id, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) };
+        const where = { id, ...agendaOperationalScope(req) };
         const snapshot = await AgendaEvent.schema(schema).findOne({ where, transaction });
         if (!snapshot) return operation(null, transaction);
         await lockAgendaPatients(schema, [snapshot.get({ plain: true })], transaction);
@@ -67,21 +69,12 @@ async function withLockedAttendanceEvent(req: Request, res: Response, id: string
     return result;
 }
 
-/**
- * Campi per il filtro row-level RBAC.
- * `calendarId` è l'id dell'utente proprietario del calendario: è l'owner dell'appuntamento.
- * `structureId` è nullable sugli eventi storici, quindi restano visibili a scope struttura.
- */
-const AGENDA_SCOPE_FIELDS = {
-    ownerField: 'calendarId',
-    structureField: 'structureId',
-    includeUnassigned: false
-};
 const PATIENT_SCOPE_FIELDS = {
     ownerField: 'userId',
-    structureField: 'structureId',
-    includeUnassigned: false
 };
+function visibleAgendaPatientWhere(req: Request): Record<string | symbol, any> {
+    return {...scopeWhere(req, PATIENT_SCOPE_FIELDS), ...patientVisibilityWhere(req.access?.structureId ?? null)};
+}
 
 // Simple RFC-4122 UUID matcher used to reject malformed ids (e.g. a stray numeric
 // placeholder like `1`) with a clean 400 instead of letting Postgres blow up with
@@ -174,7 +167,8 @@ function missedArrivalReportError(event: AgendaEvent): {statusCode: number; mess
 async function withInvoiceStatus(
     schema: string,
     agendaEvents: AgendaEvent[],
-    readContext?: PatientPaymentReadContext
+    readContext?: PatientPaymentReadContext,
+    structureId?: string | null
 ): Promise<Record<string, any>[]> {
     let plainEvents = agendaEvents.map((event) =>
         event.get({ plain: true }) as Record<string, any>
@@ -199,7 +193,7 @@ async function withInvoiceStatus(
         appointmentPricesByEvent(schema, plainEvents),
         patientIds.length
             ? Patient.schema(schema).findAll({
-                where: { id: { [Op.in]: patientIds } },
+                where: { id: { [Op.in]: patientIds }, ...patientVisibilityWhere(structureId ?? null) },
                 attributes: [...AGENDA_PATIENT_ATTRIBUTES]
             })
             : Promise.resolve([])
@@ -277,7 +271,7 @@ function isLegacyTimeOffEvent(event: Record<string, any>): boolean {
 }
 
 /**
- * Verifica che l'appuntamento punti a un paziente attivo della stessa sede e sostituisce
+ * Verifica che l'appuntamento punti a un paziente attivo visibile nella sede e sostituisce
  * l'oggetto ricevuto dal client con uno snapshot minimo letto dal database.
  */
 async function rejectInvalidPatient(
@@ -295,10 +289,10 @@ async function rejectInvalidPatient(
     }
 
     const patient = await Patient.schema(schema).findOne({
-        where: { id: patientId, structureId, archivedAt: null }
+        where: { id: patientId, ...patientVisibilityWhere(structureId), archivedAt: null }
     });
     if (!patient) {
-        sendErrorResponse(res, 409, 'Il paziente non appartiene alla sede selezionata o è archiviato');
+        sendErrorResponse(res, 409, 'Il paziente non è disponibile nella sede selezionata o è archiviato');
         return true;
     }
 
@@ -459,7 +453,7 @@ export const eventDashboardWithFilter = asyncHandler(async (req: Request, res: R
     const endDate = new Date(req.query.endDate as string);
 
     const agendaEvents = await AgendaEvent.schema(schema).findAll({
-        where: { start: { [Op.between]: [startDate, endDate] }, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) },
+        where: { start: { [Op.between]: [startDate, endDate] }, ...agendaOperationalScope(req) },
         attributes: [
             'calendarId',
             [fn('DATE_TRUNC', 'month', fn('TO_DATE', col('start'), 'YYYY-MM-DD')), 'month_start'],
@@ -478,11 +472,11 @@ export const therapistDayDashboard = asyncHandler(async (req: Request, res: Resp
     const operatorId = getUserId(req);
     if (!operatorId) return sendErrorResponse(res, 401, 'unauthorized');
     const schema = req.tenantSchema!;
-    const scope = {[Op.and]: [scopeWhere(req, AGENDA_SCOPE_FIELDS), {calendarId: operatorId}]};
+    const scope = {[Op.and]: [agendaOperationalScope(req), {calendarId: operatorId}]};
     const rows = await AgendaEvent.schema(schema).findAll({
         where: {[Op.and]: [scope, {start: {[Op.between]: [bounds.start, bounds.end]}}]}
     });
-    const events = await withInvoiceStatus(schema, rows);
+    const events = await withInvoiceStatus(schema, rows, undefined, req.access?.structureId);
     const lastSessionByPatient = await loadLastTherapistSessions(schema, events, scope, bounds);
     return sendSuccessResponse(res, 200, {events, lastSessionByPatient}, 'Therapist dashboard loaded');
 });
@@ -505,20 +499,20 @@ export const findAllAgendaEvents = asyncHandler(async (req: Request, res: Respon
                         }
                     ]
                 },
-                scopeWhere(req, AGENDA_SCOPE_FIELDS)
+                agendaOperationalScope(req)
             ]
         }
     });
 
     const readContext: PatientPaymentReadContext = {};
-    let decoratedEvents = await withInvoiceStatus(schema, agendaEvents, readContext);
+    let decoratedEvents = await withInvoiceStatus(schema, agendaEvents, readContext, req.access?.structureId);
     const canReadFinance = Boolean(req.user?.isSuperAdmin)
         || hasPermission(getGrantedPermissions(req), 'patient_balance', 'read', 'structure');
     if (req.query.includePatientPaymentPosition === 'true' && canReadFinance) {
         const positions = await patientPaymentPositionsByReferenceEvents(
             schema,
             decoratedEvents,
-            scopeWhere(req, AGENDA_SCOPE_FIELDS),
+            agendaOperationalScope(req),
             {readContext}
         );
         decoratedEvents = decoratedEvents.map(event => ({
@@ -541,13 +535,13 @@ export const findAgendaEventsByUsers = asyncHandler(async (req: Request, res: Re
 
     // I calendari richiesti vengono comunque intersecati con quelli visibili allo scope.
     const agendaEvents = await AgendaEvent.schema(schema).findAll({
-        where: { calendarId: { [Op.or]: calendarIds }, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }
+        where: { calendarId: { [Op.or]: calendarIds }, ...agendaOperationalScope(req) }
     });
 
     return sendSuccessResponse(
         res,
         200,
-        { agendaEvents: await withInvoiceStatus(schema, agendaEvents) },
+        { agendaEvents: await withInvoiceStatus(schema, agendaEvents, undefined, req.access?.structureId) },
         'Agenda events loaded'
     );
 });
@@ -569,7 +563,7 @@ export const findAppointmentsForPatientById = asyncHandler(async (req: Request, 
     const patient = await Patient.schema(schema).findOne({
         where: {
             id: patientId,
-            structureId: req.access?.structureId ?? null,
+            ...patientVisibilityWhere(req.access?.structureId ?? null),
             archivedAt: null
         }
     });
@@ -581,7 +575,7 @@ export const findAppointmentsForPatientById = asyncHandler(async (req: Request, 
         where: {
             [Op.and]: [
                 { [Op.or]: [{ patientId }, { patient: { id: patientId } as any }] },
-                scopeWhere(req, AGENDA_SCOPE_FIELDS)
+                agendaOperationalScope(req)
             ]
         }
     });
@@ -589,7 +583,7 @@ export const findAppointmentsForPatientById = asyncHandler(async (req: Request, 
     return sendSuccessResponse(
         res,
         200,
-        { agendaEvents: await withInvoiceStatus(schema, agendaEvents) },
+        { agendaEvents: await withInvoiceStatus(schema, agendaEvents, undefined, req.access?.structureId) },
         'Agenda events loaded'
     );
 });
@@ -601,7 +595,7 @@ export const findAllHolidays = asyncHandler(async (req: Request, res: Response) 
         where: {
             [Op.and]: [
                 { [Op.or]: [{ title: 'Ferie' }, { title: 'Permesso' }] },
-                scopeWhere(req, AGENDA_SCOPE_FIELDS)
+                agendaOperationalScope(req)
             ]
         }
     });
@@ -692,7 +686,7 @@ export const updateAgendaEvent = asyncHandler(async (req: Request, res: Response
     removeAppointmentPaymentManagedFields(event);
 
     const current = await AgendaEvent.schema(schema).findOne({
-        where: { id, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }
+        where: { id, ...agendaOperationalScope(req) }
     });
     if (!current) {
         return sendErrorResponse(res, 404, `Error updating agendaEvent with id=${id}`);
@@ -722,7 +716,7 @@ export const updateAgendaEvent = asyncHandler(async (req: Request, res: Response
     if (req.access?.scope === 'own') {
         event.calendarId = req.access.userId;
     }
-    event.structureId = req.access?.structureId ?? current.get('structureId');
+    event.structureId = current.get('structureId');
 
     const eventTypeChanged = Object.prototype.hasOwnProperty.call(event, 'eventTypeId')
         && String(event.eventTypeId ?? '') !== String(current.get('eventTypeId') ?? '');
@@ -741,7 +735,7 @@ export const updateAgendaEvent = asyncHandler(async (req: Request, res: Response
         await lockAgendaPatients(schema, [current.get({ plain: true }), candidate], transaction);
         const assignment = await lockOperatorCalendar(candidate, transaction);
         const locked = await AgendaEvent.schema(schema).findOne({
-            where: { id, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }, transaction, lock: transaction.LOCK.UPDATE
+            where: { id, ...agendaOperationalScope(req) }, transaction, lock: transaction.LOCK.UPDATE
         });
         if (!locked) return 'missing';
         if (String(locked.patientId ?? locked.patient?.id ?? '') !== String(current.patientId ?? current.patient?.id ?? '')) {
@@ -875,7 +869,7 @@ export const searchAgendaEvents = asyncHandler(async (req: Request, res: Respons
     let matchingPatientIds: string[] = patientId ? [patientId] : [];
     if (!patientId && query) {
         const patientConditions: Array<Record<string | symbol, any>> = [
-            scopeWhere(req, PATIENT_SCOPE_FIELDS),
+            visibleAgendaPatientWhere(req),
             {archivedAt: null}
         ];
         for (const token of searchTokens(query)) {
@@ -898,7 +892,7 @@ export const searchAgendaEvents = asyncHandler(async (req: Request, res: Respons
         matchingPatientIds = matchingPatients.map((patient) => patient.id);
     } else if (patientId) {
         const patient = await Patient.schema(schema).findOne({
-            where: {id: patientId, archivedAt: null, ...scopeWhere(req, PATIENT_SCOPE_FIELDS)},
+            where: {id: patientId, archivedAt: null, ...visibleAgendaPatientWhere(req)},
             attributes: ['id']
         });
         if (!patient) return sendErrorResponse(res, 404, 'Paziente non trovato');
@@ -912,7 +906,7 @@ export const searchAgendaEvents = asyncHandler(async (req: Request, res: Respons
         }, 'Agenda events searched');
     }
 
-    const conditions: Array<Record<string | symbol, any>> = [scopeWhere(req, AGENDA_SCOPE_FIELDS)];
+    const conditions: Array<Record<string | symbol, any>> = [agendaOperationalScope(req)];
     if (patientId || pagedPatientSearch) {
         conditions.push({
             [Op.or]: [
@@ -930,7 +924,7 @@ export const searchAgendaEvents = asyncHandler(async (req: Request, res: Respons
         order: [['start', pagedPatientSearch ? 'ASC' : 'DESC']],
         ...(!pagedPatientSearch && !patientId && !query ? {limit: 250} : {})
     });
-    const decorated = await withInvoiceStatus(schema, rows);
+    const decorated = await withInvoiceStatus(schema, rows, undefined, req.access?.structureId);
     const recurringIds = rows
         .filter((row) => !!String(row.get('recurrence') ?? '').trim())
         .map((row) => row.id);
@@ -1025,7 +1019,7 @@ export const reassignDeferredOperatorEvents = asyncHandler(async (req: Request, 
                 getCurrentTenantId(req),
                 req.tenantSchema!,
                 assignments,
-                scopeWhere(req, AGENDA_SCOPE_FIELDS),
+                agendaOperationalScope(req),
                 transaction
             )
         );
@@ -1195,11 +1189,11 @@ export const deleteAgendaEvent = asyncHandler(async (req: Request, res: Response
     const id = req.query.id as string;
 
     const result = await sequelize.transaction(async transaction => {
-        const snapshot = await AgendaEvent.schema(schema).findOne({ where: { id, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }, transaction });
+        const snapshot = await AgendaEvent.schema(schema).findOne({ where: { id, ...agendaOperationalScope(req) }, transaction });
         if (!snapshot) return 'missing';
         await lockAgendaPatients(schema, [snapshot.get({ plain: true })], transaction);
         const current = await AgendaEvent.schema(schema).findOne({
-            where: { id, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }, transaction, lock: transaction.LOCK.UPDATE
+            where: { id, ...agendaOperationalScope(req) }, transaction, lock: transaction.LOCK.UPDATE
         });
         if (!current) return 'missing';
         if (String(current.patientId ?? current.patient?.id ?? '') !== String(snapshot.patientId ?? snapshot.patient?.id ?? '')) {
@@ -1227,7 +1221,10 @@ export const deleteAgendaEvent = asyncHandler(async (req: Request, res: Response
 
 export const getAllEventExceptions = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
-    const exceptions = await AgendaEventException.schema(schema).findAll();
+    const events = await AgendaEvent.schema(schema).findAll({where: agendaOperationalScope(req), attributes: ['id']});
+    const exceptions = events.length
+        ? await AgendaEventException.schema(schema).findAll({where: {eventId: {[Op.in]: events.map(event => event.id)}}})
+        : [];
     return sendSuccessResponse(res, 200, exceptions, 'Event exceptions loaded');
 });
 
@@ -1264,17 +1261,17 @@ export const updateRecurringEvent = asyncHandler(async (req: Request, res: Respo
     }
 
     const preview = await AgendaEvent.schema(schema).findOne({
-        where: {id: event.recurringEventId, ...scopeWhere(req, AGENDA_SCOPE_FIELDS)}
+        where: {id: event.recurringEventId, ...agendaOperationalScope(req)}
     });
     if (!preview) return sendErrorResponse(res, 404, 'Recurring event not found');
     const planned = {...preview.get({plain: true}), ...event};
-    planned.structureId = req.access?.structureId ?? planned.structureId;
+    planned.structureId = preview.get('structureId');
     if (req.access?.scope === 'own') planned.calendarId = req.access.userId;
     const savedMode = await sequelize.transaction(async transaction => {
         await lockAgendaPatients(schema, [preview.get({ plain: true }), planned], transaction);
         const assignment = await lockOperatorCalendar(planned, transaction);
         const recurringEvent = await AgendaEvent.schema(schema).findOne({
-            where: {id: event.recurringEventId, ...scopeWhere(req, AGENDA_SCOPE_FIELDS)},
+            where: {id: event.recurringEventId, ...agendaOperationalScope(req)},
             transaction, lock: transaction.LOCK.UPDATE
         });
         if (!recurringEvent) {
@@ -1310,7 +1307,7 @@ export const updateRecurringEvent = asyncHandler(async (req: Request, res: Respo
         const occurrence = {...series, start: originalEvent.start,
             end: new Date(sourceStart.getTime() + durationMinutes * 60_000).toISOString()};
         const recurringCandidate = {...occurrence, ...event};
-        recurringCandidate.structureId = req.access?.structureId ?? recurringCandidate.structureId;
+        recurringCandidate.structureId = recurringEvent.get('structureId');
         const eventTypeChanged = String(recurringCandidate.eventTypeId ?? '')
             !== String(recurringEvent.get('eventTypeId') ?? '');
         const structureChanged = String(recurringCandidate.structureId ?? '')
@@ -1427,7 +1424,7 @@ export const deleteRecurringEvent = asyncHandler(async (req: Request, res: Respo
     // Gate di accesso valido per tutti i mode: anche la cancellazione di una singola
     // occorrenza (che crea solo un'eccezione) deve agire su una serie visibile.
     const snapshot = await AgendaEvent.schema(schema).findOne({
-        where: { id: event.recurringEventId, ...scopeWhere(req, AGENDA_SCOPE_FIELDS) }
+        where: { id: event.recurringEventId, ...agendaOperationalScope(req) }
     });
     if (!snapshot) {
         return sendErrorResponse(res, 404, 'Recurring event not found');
@@ -1435,7 +1432,7 @@ export const deleteRecurringEvent = asyncHandler(async (req: Request, res: Respo
     return sequelize.transaction(async transaction => {
         await lockAgendaPatients(schema, [snapshot.get({plain: true})], transaction);
         const series = await AgendaEvent.schema(schema).findOne({
-            where: {id: event.recurringEventId, ...scopeWhere(req, AGENDA_SCOPE_FIELDS)}, transaction, lock: transaction.LOCK.UPDATE
+            where: {id: event.recurringEventId, ...agendaOperationalScope(req)}, transaction, lock: transaction.LOCK.UPDATE
         });
         if (!series) return sendErrorResponse(res, 404, 'Recurring event not found');
         if (String(series.patientId ?? series.patient?.id ?? '') !== String(snapshot.patientId ?? snapshot.patient?.id ?? '')) {

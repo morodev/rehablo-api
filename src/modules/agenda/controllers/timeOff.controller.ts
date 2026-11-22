@@ -3,7 +3,7 @@ import { Op, Transaction } from 'sequelize';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
 import { getCurrentTenantId } from '../../../middleware/auth.js';
-import { scopeWhere } from '../../../middleware/rbac.js';
+import {agendaOperationalScope} from '../services/agendaOperationalScope.js';
 import { withScope } from '../../../utils/scopedWhere.js';
 import { sequelize } from '../../../config/database.js';
 import { Structure, StructureUser, TenantUser, User } from '../../auth/models/index.js';
@@ -15,14 +15,6 @@ import TimeOffRequest, {
 } from '../models/timeOffRequest.model.js';
 import TimeOffStatusHistory from '../models/timeOffStatusHistory.model.js';
 import { hasTimeOffRequestContentChanges } from '../services/timeOffRequestUpdate.service.js';
-
-const TIME_OFF_SCOPE_FIELDS = {
-    ownerField: 'userId',
-    structureField: 'structureId',
-    // I soli record migrati possono non avere una sede certa; restano visibili finché
-    // una successiva bonifica non li assegna esplicitamente.
-    includeUnassigned: false
-};
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -54,9 +46,6 @@ function actorUserId(req: Request): string {
 }
 
 function resolveStructureId(req: Request, requested: unknown): string | null {
-    if (req.access?.scope === 'tenant') {
-        return (requested as string | undefined) ?? req.access.structureId ?? null;
-    }
     return req.access?.structureId ?? null;
 }
 
@@ -120,7 +109,7 @@ async function appendHistory(
 async function findScoped(req: Request, id: string): Promise<TimeOffRequest | null> {
     if (!UUID_REGEX.test(id)) return null;
     return TimeOffRequest.schema(req.tenantSchema!).findOne({
-        where: { id, ...scopeWhere(req, TIME_OFF_SCOPE_FIELDS) }
+        where: { id, ...agendaOperationalScope(req, 'userId') }
     });
 }
 
@@ -180,7 +169,7 @@ export const getTimeOffRequests = asyncHandler(async (req: Request, res: Respons
     if (overlap.length > 0) where[Op.and] = overlap;
 
     const requests = await TimeOffRequest.schema(schema).findAll({
-        where: withScope(scopeWhere(req, TIME_OFF_SCOPE_FIELDS), where),
+        where: withScope(agendaOperationalScope(req, 'userId'), where),
         order: [
             ['start', 'ASC'],
             ['createdAt', 'ASC']

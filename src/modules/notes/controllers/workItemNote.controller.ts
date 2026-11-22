@@ -5,6 +5,7 @@ import {asyncHandler} from '../../../utils/asyncHandler.js';
 import {boundedInteger, textSearchWhere} from '../../../utils/search.js';
 import {sendErrorResponse, sendSuccessResponse} from '../../../utils/response.js';
 import Patient from '../../patients/models/patient.model.js';
+import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
 import Note, {NoteType} from '../models/note.model.js';
 import NoteImage from '../models/noteImage.model.js';
 import {
@@ -12,6 +13,7 @@ import {
     assignableUsers,
     normalizeAssignedUserIds,
     noteAssignmentIds,
+    noteRecordWhere,
     replaceNoteAssignments,
     serializeNotes,
     validateAssignedUsers,
@@ -31,7 +33,7 @@ function parseBool(value: unknown): boolean | undefined {
 async function assertPatientVisible(req: Request, res: Response, patientId?: string | null): Promise<boolean> {
     if (!patientId) return true;
     const patient = await Patient.schema(req.tenantSchema!).findOne({
-        where: {id: patientId, structureId: req.access?.structureId ?? null, archivedAt: null}
+        where: {id: patientId, archivedAt: null, ...patientVisibilityWhere(req.access?.structureId)}
     });
     if (patient) return true;
     sendErrorResponse(res, 404, 'Paziente non trovato');
@@ -60,7 +62,7 @@ async function bindNoteImages(
 
 async function findVisibleNote(req: Request, noteId: string): Promise<Note | null> {
     const visibility = await visibleNoteWhere(req);
-    return Note.schema(req.tenantSchema!).findOne({where: {[Op.and]: [{id: noteId}, visibility] as any[]}});
+    return Note.schema(req.tenantSchema!).findOne({where: {[Op.and]: [{id: noteId}, noteRecordWhere(req), visibility] as any[]}});
 }
 
 async function sendNote(res: Response, req: Request, status: number, note: Note, message: string) {
@@ -122,7 +124,6 @@ export const getNotes = asyncHandler(async (req: Request, res: Response) => {
     const assignedIds = assignedToMe === 'true' ? await assignedNoteIds(schema, req.access!.userId) : undefined;
     const visibility = await visibleNoteWhere(req, assignedIds);
     const base: Record<string, unknown> = {
-        structureId: req.access!.structureId,
         ...(patientId ? {patientId} : {}),
         ...(agendaEventId ? {agendaEventId} : {}),
         ...(evaluationId ? {evaluationId} : {}),
@@ -132,7 +133,7 @@ export const getNotes = asyncHandler(async (req: Request, res: Response) => {
     };
     if (assignedToMe === 'true') base.id = {[Op.in]: assignedIds!};
     const search = textSearchWhere(['title', 'contentText'], q);
-    const whereParts: any[] = [visibility, base];
+    const whereParts: any[] = [visibility, noteRecordWhere(req), base];
     if (search) whereParts.push(search);
     const notes = await Note.schema(schema).findAll({
         where: {[Op.and]: whereParts},
@@ -164,9 +165,8 @@ export const updateNote = asyncHandler(async (req: Request, res: Response) => {
     if (!isCreator && ('assignedUserIds' in body || 'ownerUserId' in body)) {
         return sendErrorResponse(res, 403, 'Solo il creatore può cambiare gli operatori assegnati');
     }
-    if (body.patientId && !(await assertPatientVisible(req, res, body.patientId))) return;
-
     const nextType: NoteType = isCreator && NOTE_TYPES.includes(body.type) ? body.type : note.type;
+    if (body.patientId && !(await assertPatientVisible(req, res, body.patientId))) return;
     const nextAssignedIds = isCreator && ('assignedUserIds' in body || body.ownerUserId)
         ? normalizeAssignedUserIds(body.assignedUserIds, body.ownerUserId, currentUserId)
         : assignedIds;
@@ -193,7 +193,7 @@ export const updateNote = asyncHandler(async (req: Request, res: Response) => {
         if (!update.title) return sendErrorResponse(res, 400, 'Inserisci un titolo per la nota');
     }
     update.type = nextType;
-    update.structureId = req.access!.structureId;
+    update.structureId = note.structureId;
     update.ownerUserId = nextAssignedIds[0];
 
     const updated = await sequelize.transaction(async transaction => {

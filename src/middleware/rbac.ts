@@ -1,3 +1,4 @@
+import {patientVisibilitySql} from '../modules/patients/utils/patientVisibility.js';
 import { NextFunction, Request, Response } from 'express';
 import { literal, Op } from 'sequelize';
 import { sendErrorResponse } from '../utils/response.js';
@@ -327,7 +328,8 @@ export function patientScopeWhere(
 /**
  * Scope per record clinici che hanno sia un autore proprio (`userId`) sia un
  * collegamento al paziente. Con scope `own` filtra l'autore del dato clinico, non
- * chi aveva creato l'anagrafica; per structure/tenant eredita invece la sede del paziente.
+ * chi aveva creato l'anagrafica. Tutti gli scope rispettano la visibilità del paziente
+ * nella sede attiva, senza trasferire la sede di origine degli atti clinici.
  */
 export function patientResourceScopeWhere(
     req: Request,
@@ -339,8 +341,15 @@ export function patientResourceScopeWhere(
         throw new Error('patientResourceScopeWhere() richiede requirePermission() sulla rotta');
     }
     if (req.access.scope === 'own') {
-        return { [ownerField]: req.access.userId };
+        return { [ownerField]: req.access.userId, ...patientVisibilityScopeWhere(req, schema, patientField) };
     }
-    return patientScopeWhere(req, schema, patientField);
+    return patientVisibilityScopeWhere(req, schema, patientField);
 }
 
+
+/** Clinical chart follows the patient across allowed sites; resource permissions remain separate. */
+export function patientVisibilityScopeWhere(req: Request, schema: string, patientField = 'patientId'): Record<string, unknown> {
+    if (!req.access) throw new Error('patientVisibilityScopeWhere() richiede requirePermission()');
+    if (!SCHEMA_REGEX.test(schema)) throw new Error('Schema non valido');
+    return {[patientField]: {[Op.in]: literal(`(SELECT "id" FROM "${schema}"."patients" WHERE ${patientVisibilitySql(req.access.structureId)})`)}};
+}

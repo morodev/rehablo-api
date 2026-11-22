@@ -1,3 +1,4 @@
+import {invoiceAccessWhere, invoicePatientWhere} from '../../invoice/services/invoiceAccess.service.js';
 import { Request } from 'express';
 import { Model, Op, Transaction } from 'sequelize';
 import { sequelize } from '../../../config/database.js';
@@ -22,7 +23,7 @@ const validUuid = (value: unknown): value is string =>
 const fail = (statusCode: number, message: string): never => { throw Object.assign(new Error(message), { statusCode }); };
 
 export function fiscalInvoiceScope(req: Request): Record<PropertyKey, unknown> {
-    const patientScope = patientScopeWhere(req, req.tenantSchema!, 'patientID');
+    const patientScope = invoiceAccessWhere(req, req.tenantSchema!);
     return req.access?.scope === 'structure'
         ? { [Op.and]: [patientScope, scopeWhere(req, { structureField: 'structureId' })] }
         : patientScope;
@@ -80,7 +81,7 @@ async function inspectInvoice(req: Request, invoice: Model, channel: FiscalChann
     const [tenant, patient, summaries] = await Promise.all([
         Tenant.findByPk(getCurrentTenantId(req), { transaction }),
         validUuid(data.patientID) ? Patient.schema(req.tenantSchema!).findOne({
-            where: { [Op.and]: [{ id: data.patientID }, patientScopeWhere(req, req.tenantSchema!, 'id')] },
+            where: { id: data.patientID, ...invoicePatientWhere(req) },
             attributes: ['id', 'name', 'surname', 'fiscalCode', 'stsOppositionToDataSending'], transaction
         }) : Promise.resolve(null),
         getPaymentSummaries(req.tenantSchema!, [data], transaction)

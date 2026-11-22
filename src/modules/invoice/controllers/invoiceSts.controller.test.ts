@@ -39,10 +39,11 @@ function fixture(t: TestContext) {
     t.mock.method(InvoiceService, 'schema', (() => ({ findAll: async () => invoice.services, destroy: async () => { throw new Error('No line replacement'); } })) as any);
     t.mock.method(InvoicePayment, 'schema', (() => ({ sum: async () => 100, findAll: async () => [payment], update: async () => { throw new Error('No payment changes'); } })) as any);
     t.mock.method(Tenant, 'findByPk', (async () => tenant) as any);
-    t.mock.method(Patient, 'schema', (() => ({ findByPk: async () => record({ fiscalCode: 'RSSMRA80A01H501U', stsOppositionToDataSending: false }) })) as any);
+    const patient = record({visibleStructureIds: null, fiscalCode: 'RSSMRA80A01H501U', stsOppositionToDataSending: false});
+    t.mock.method(Patient, 'schema', (() => ({ findByPk: async () => patient })) as any);
     const req: any = { tenantSchema: 'rehablo_test', params: { invoiceId: 'invoice' }, query: { year: '2026' }, body: { stsExpenseTypeCode: 'SP' },
-        user: { tenants: [{ id: 'tenant' }] }, access: { scope: 'tenant', resource: 'invoice' } };
-    return { invoice, tenant, payment, req, mutations, locks };
+        user: { tenants: [{ id: 'tenant' }] }, access: { scope: 'tenant', resource: 'invoice', structureId: '11111111-1111-4111-8111-111111111111' } };
+    return { invoice, tenant, payment, req, mutations, locks, patient };
 }
 it('updates TS metadata on a paid invoice under lock, preserving issuer identity, amounts, lines and receipts', async t => {
     const f = fixture(t), before = f.invoice.get({ plain: true });
@@ -117,6 +118,34 @@ it('an unresolved export returns 422 and identifies the affected invoice instead
     assert.equal(result.code, 422);
     assert.match(result.message, /Fattura 12\/2026/);
     assert.match(result.message, /Seleziona il tipo di spesa/);
+});
+it('a historical export uses the frozen fiscal recipient when the current patient is hidden', async t => {
+    const f = fixture(t);
+    f.patient.visibleStructureIds = ['22222222-2222-4222-8222-222222222222'];
+    f.patient.fiscalCode = 'CURRENT-HIDDEN';
+    f.invoice.recipient = { firstName: 'Mario', lastName: 'Rossi', taxCode: 'RSSMRA80A01H501U' };
+    const result = await run(exportSistemaTS, f.req);
+    assert.equal(result.code, 200);
+    assert.match(result.value, /RSSMRA80A01H501U/);
+    assert.doesNotMatch(result.value, /CURRENT-HIDDEN/);
+    assert.equal(f.invoice.stsSent, false);
+});
+it('a patient restriction does not bypass the existing TS opposition check', async t => {
+    const f = fixture(t);
+    f.patient.visibleStructureIds = ['22222222-2222-4222-8222-222222222222'];
+    f.patient.stsOppositionToDataSending = true;
+    f.invoice.recipient = { firstName: 'Mario', lastName: 'Rossi', taxCode: 'RSSMRA80A01H501U' };
+    const result = await run(exportSistemaTS, f.req);
+    assert.equal(result.code, 200);
+    assert.doesNotMatch(result.value, /RSSMRA80A01H501U/);
+    assert.equal(f.invoice.stsSent, false);
+});
+it('an ordinary visible patient without a fiscal code retains the existing export omission', async t => {
+    const f = fixture(t);
+    f.patient.fiscalCode = null;
+    const result = await run(exportSistemaTS, f.req);
+    assert.equal(result.code, 200);
+    assert.doesNotMatch(result.value, /RSSMRA80A01H501U/);
 });
 it('rejects markAsSent because generating a draft is not a verified TS transmission', async t => {
     const f = fixture(t);

@@ -24,3 +24,16 @@ test('agenda or own price permissions cannot change the prices of reusable appoi
     assert.equal(canChangeEventTypePricing(request(['appointment_pricing:update:structure']), {price: 80}), true);
     assert.equal(canChangeEventTypePricing(request([]), {title: 'New type'}), true);
 });
+
+for (const scope of ['own', 'structure', 'tenant']) {
+    for (const resource of ['payment', 'appointment_pricing']) {
+        test(`${resource}/${scope}: another site and a missing site cannot authorize the operation`, () => {
+            const action = resource === 'payment' ? 'create' : 'update';
+            const req: any = {user: {actor: 'staff', id: 'doctor', sub: 'doctor', sid: 'B', permissions: [`${resource}:${action}:${scope}`]}};
+            assert.equal(canAccessAppointmentFinance(req, {calendarId: 'doctor', structureId: 'B'}, resource as any, action), true);
+            assert.equal(canAccessAppointmentFinance(req, {calendarId: 'doctor', structureId: 'A'}, resource as any, action), false);
+            delete req.user.sid;
+            assert.equal(canAccessAppointmentFinance(req, {calendarId: 'doctor', structureId: 'B'}, resource as any, action), false);
+        });
+    }
+}

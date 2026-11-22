@@ -8,7 +8,7 @@ import { localStorageAdapter } from '../../measurements/storage/localStorageAdap
 import NoteImage from '../models/noteImage.model.js';
 import Note from '../models/note.model.js';
 import { NOTE_IMAGE_MAX_BYTES, validateNoteImageFile } from '../utils/noteImageFile.js';
-import {visibleNoteWhere} from '../services/workItemAccess.service.js';
+import {noteRecordWhere, visibleNoteWhere} from '../services/workItemAccess.service.js';
 
 export const noteImageUploadMiddleware = multer({
     storage: multer.memoryStorage(),
@@ -66,16 +66,16 @@ export const uploadNoteImage = asyncHandler(async (req: Request, res: Response) 
 export const getNoteImageContent = asyncHandler(async (req: Request, res: Response) => {
     const image = await NoteImage.schema(req.tenantSchema!).findOne({
         where: {
-            id: req.params.imageId,
-            structureId: req.access!.structureId!
+            id: req.params.imageId
         }
     });
 
-    let allowed = !!image && !image.noteId && image.ownerUserId === req.access!.userId;
+    let allowed = !!image && !image.noteId && image.ownerUserId === req.access!.userId
+        && !!req.access!.structureId && image.structureId === req.access!.structureId;
     if (image?.noteId) {
         const visibility = await visibleNoteWhere(req);
         allowed = !!await Note.schema(req.tenantSchema!).findOne({
-            where: {[Op.and]: [{id: image.noteId, structureId: req.access!.structureId!}, visibility] as any[]},
+            where: {[Op.and]: [{id: image.noteId}, noteRecordWhere(req), visibility] as any[]},
             attributes: ['id']
         });
     }

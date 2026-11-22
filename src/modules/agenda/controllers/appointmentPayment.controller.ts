@@ -1,3 +1,4 @@
+import {agendaOperationalScope} from '../services/agendaOperationalScope.js';
 import {canAccessAppointmentFinance} from '../services/appointmentFinancialAccess.service.js';
 import { Request, Response } from 'express';
 import { Op } from 'sequelize';
@@ -78,7 +79,7 @@ function patientIdOf(event: Record<string, any>): string | null {
 
 async function lockAppointmentPatient(req: Request, eventId: string, transaction: any): Promise<string> {
     const snapshot = await AgendaEvent.schema(req.tenantSchema!).findOne({
-        where: { id: eventId, ...scopeWhere(req, SCOPE) }, transaction
+        where: { id: eventId, ...agendaOperationalScope(req) }, transaction
     });
     if (!snapshot) return fail(404, 'Appuntamento non trovato o non accessibile');
     const patientId = patientIdOf(snapshot.get({ plain: true }));
@@ -138,7 +139,7 @@ async function writePayment(req: Request, res: Response, cumulative: boolean, pr
         const result = await sequelize.transaction(async transaction => {
             const lockedPatientId = await lockAppointmentPatient(req, req.params.agendaEventId, transaction);
             const event = await AgendaEvent.schema(schema).findOne({
-                where: { id: req.params.agendaEventId, ...scopeWhere(req, SCOPE) },
+                where: { id: req.params.agendaEventId, ...agendaOperationalScope(req) },
                 transaction, lock: transaction.LOCK.UPDATE
             });
             if (!event) return fail(404, 'Appuntamento non trovato o non accessibile');
@@ -294,7 +295,7 @@ export const createBulkAppointmentPayments = asyncHandler(async (req: Request, r
                 ...allocations.map(allocation => allocation.agendaEventId)
             ])].sort();
             const events = await AgendaEvent.schema(schema).findAll({
-                where: { id: { [Op.in]: requestedIds }, ...scopeWhere(req, SCOPE) },
+                where: { id: { [Op.in]: requestedIds }, ...agendaOperationalScope(req) },
                 order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE
             });
             if (events.length !== requestedIds.length) fail(404, 'Una o più sedute non sono accessibili');
@@ -458,7 +459,7 @@ export const listAppointmentPayments = asyncHandler(async (req, res) => {
     if (!UUID.test(req.params.agendaEventId)) return sendErrorResponse(res, 400, 'Appuntamento non valido');
     const schema = req.tenantSchema!;
     const event = await AgendaEvent.schema(schema).findOne({
-        where: { id: req.params.agendaEventId, ...scopeWhere(req, SCOPE) }
+        where: { id: req.params.agendaEventId, ...agendaOperationalScope(req) }
     });
     if (!event) return sendErrorResponse(res, 404, 'Appuntamento non trovato o non accessibile');
     const plainEvent = event.get({ plain: true }) as Record<string, any>;
@@ -469,7 +470,7 @@ export const listAppointmentPayments = asyncHandler(async (req, res) => {
             where: { agendaEventId: event.id }, order: [['createdAt', 'DESC']]
         }),
         appointmentPricesByEvent(schema, [plainEvent]),
-        patientPaymentPositionsByReferenceEvents(schema, [plainEvent], scopeWhere(req, SCOPE), {
+        patientPaymentPositionsByReferenceEvents(schema, [plainEvent], agendaOperationalScope(req), {
             itemLimit: null,
             includeInvoices: canReadFinance
         })
@@ -505,7 +506,7 @@ export const voidAppointmentPayment = asyncHandler(async (req, res) => {
         const result = await sequelize.transaction(async transaction => {
             const lockedPatientId = await lockAppointmentPatient(req, req.params.agendaEventId, transaction);
             const event = await AgendaEvent.schema(schema).findOne({
-                where: { id: req.params.agendaEventId, ...scopeWhere(req, SCOPE) },
+                where: { id: req.params.agendaEventId, ...agendaOperationalScope(req) },
                 transaction, lock: transaction.LOCK.UPDATE
             });
             if (!event) return fail(404, 'Appuntamento non trovato o non accessibile');
