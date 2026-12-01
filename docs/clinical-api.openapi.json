@@ -1294,7 +1294,8 @@
               }
             }
           }
-        }
+        },
+        "description": " Pain series add painContext (schemaVersion, problemId, location, side, source, contextType, activity, timeframe, periodText; uncollected dimensions null) and clinicalDatePrecision DAY. Different pain descriptors never merge; missing problem or location isolates each Observation. Clinical date is excluded from comparison identity, and legacy keys/series remain unchanged."
       }
     },
     "/care-paths/{id}/home-feedback": {
@@ -11361,7 +11362,8 @@
           },
           "observationId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Legacy findings may link an existing measure. Pain finding input omits this field: its nullable response link is derived by the server."
           },
           "bodyPoint": {
             "type": "object",
@@ -11390,13 +11392,20 @@
               "y",
               "view"
             ]
+          },
+          "movement": {
+            "$ref": "#/components/schemas/MovementContextV1"
+          },
+          "pain": {
+            "$ref": "#/components/schemas/PainContextV1"
           }
         },
         "required": [
           "code",
           "source",
           "collectionState"
-        ]
+        ],
+        "description": "pain and movement are mutually exclusive immutable finding kinds. Pain uses code pain_nrs, scale 0_10, integer intensity 0..10, PRESENT or ABSENT with zero; no bodyPoint, region, method or unit. UNKNOWN intensity preserves explicit PRESENT/UNCERTAIN/NOT_ASSESSABLE; NOT_PERFORMED requires ACTIVITY and NOT_COLLECTED/NOT_ASSESSABLE. Missing reason and intensity are mutually exclusive."
       },
       "PROGRAM": {
         "type": "object",
@@ -11731,6 +11740,21 @@
               }
             },
             "required": []
+          },
+          "findingSchemas": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "movement": {
+                "const": 1
+              },
+              "pain": {
+                "const": 1
+              }
+            },
+            "required": [
+              "movement"
+            ]
           }
         },
         "required": []
@@ -12117,6 +12141,337 @@
               "null"
             ],
             "description": "Area symptom snapshot, retained with its own area and evaluation; no artificial body point or quantitative Observation is generated."
+          }
+        }
+      },
+      "MovementContextV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "protocolKind": {
+            "const": "FREE_OBSERVATION"
+          },
+          "gesture": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "SQUAT",
+                  "STEP",
+                  "WALK",
+                  "REACH",
+                  "OTHER"
+                ]
+              },
+              "catalogVersion": {
+                "const": "1"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "variant": {
+                "type": "string",
+                "maxLength": 240
+              }
+            },
+            "required": [
+              "code",
+              "catalogVersion"
+            ]
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "const": "WHOLE_MOVEMENT"
+                  }
+                },
+                "required": [
+                  "scope"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "const": "PHASE"
+                  },
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "DESCENT",
+                      "BOTTOM",
+                      "ASCENT",
+                      "SUPPORT",
+                      "RETURN",
+                      "START",
+                      "MIDDLE",
+                      "END"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope",
+                  "code"
+                ]
+              }
+            ]
+          },
+          "segment": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "const": "WHOLE_MOVEMENT"
+                  }
+                },
+                "required": [
+                  "scope"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "const": "SEGMENT"
+                  },
+                  "regionId": {
+                    "type": "string",
+                    "enum": [
+                      "front_head",
+                      "front_neck",
+                      "front_trunk",
+                      "front_lumbar",
+                      "front_left_shoulder",
+                      "front_right_shoulder",
+                      "front_left_arm",
+                      "front_right_arm",
+                      "front_left_forearm",
+                      "front_right_forearm",
+                      "front_left_elbow",
+                      "front_right_elbow",
+                      "front_left_hand",
+                      "front_left_wrist",
+                      "front_right_hand",
+                      "front_right_wrist",
+                      "front_pelvis",
+                      "front_left_thigh",
+                      "front_right_thigh",
+                      "front_left_knee",
+                      "front_right_knee",
+                      "front_left_leg",
+                      "front_right_leg",
+                      "front_left_ankle",
+                      "front_right_ankle",
+                      "front_left_foot",
+                      "front_right_foot",
+                      "back_head",
+                      "back_neck",
+                      "back_trunk",
+                      "back_right_shoulder",
+                      "back_left_shoulder",
+                      "back_right_arm",
+                      "back_left_arm",
+                      "back_right_forearm",
+                      "back_left_forearm",
+                      "back_right_hand",
+                      "back_left_hand",
+                      "back_right_wrist",
+                      "back_left_wrist",
+                      "back_right_elbow",
+                      "back_left_elbow",
+                      "back_lumbar",
+                      "back_pelvis",
+                      "back_right_thigh",
+                      "back_left_thigh",
+                      "back_right_leg",
+                      "back_left_leg",
+                      "back_right_knee",
+                      "back_left_knee",
+                      "back_right_ankle",
+                      "back_left_ankle",
+                      "back_right_foot",
+                      "back_right_heel",
+                      "back_left_heel",
+                      "back_left_foot"
+                    ]
+                  },
+                  "atlasVersion": {
+                    "const": "clinical-body-v1"
+                  }
+                },
+                "required": [
+                  "scope",
+                  "regionId",
+                  "atlasVersion"
+                ]
+              }
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "PAIN",
+              "CONTROL",
+              "SUPPORT",
+              "OTHER"
+            ]
+          },
+          "responseCode": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "MEDIAL",
+              "LATERAL",
+              "COMPENSATION",
+              "INTERRUPTED",
+              "SYMMETRIC",
+              "ASYMMETRIC",
+              "UNSTABLE",
+              "NOT_ASSESSABLE"
+            ]
+          },
+          "reproduction": {
+            "type": "string",
+            "enum": [
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "conditions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "execution": {
+                "type": "string",
+                "enum": [
+                  "COMPLETED",
+                  "PARTIAL",
+                  "NOT_EXECUTABLE"
+                ]
+              },
+              "repetitions": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "stepHeightCm": {
+                "type": "number",
+                "minimum": 0
+              },
+              "supportingSide": {
+                "type": "string",
+                "enum": [
+                  "LEFT",
+                  "RIGHT",
+                  "BILATERAL"
+                ]
+              },
+              "externalSupport": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "personAssistance": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "protocolKind",
+          "gesture",
+          "category"
+        ],
+        "description": "Descriptive free observation. Missing phase/segment means not collected, never whole movement. Gesture OTHER requires description; phases must belong to gesture; STEP only accepts stepHeightCm. MEDIAL/LATERAL require a knee segment, LEFT/RIGHT must match the anatomical region. NOT_ASSESSABLE response requires matching collectionState; uncollected/declined findings cannot contain a response. PAIN alone accepts reproduction. No intensity, quantitative observationId or bodyPoint may accompany movement (server null values are accepted on round trip)."
+      },
+      "PainContextV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "One contextual pain reading per FINDING. Partial fields are retained without inferred source, date, context or anatomical location. Uncollected fields are omitted, not null. A canonical clinical.pain_nrs Observation requires integer intensity, observedOn and contextType; ACTIVITY also requires activity, WORST also timeframe, OTHER also periodText. New/future formats remain readable but cannot be replaced or confirmed by a v1 writer.",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "contextType": {
+            "type": "string",
+            "enum": [
+              "NOW",
+              "REST",
+              "ACTIVITY",
+              "WORST"
+            ]
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "NOW",
+              "LAST_24_HOURS",
+              "LAST_7_DAYS",
+              "OTHER"
+            ]
+          },
+          "periodText": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "observedOn": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Explicit clinical day, validated calendar date. No today fallback. Observation effectiveDateTime is UTC midnight with clinicalDatePrecision DAY, not a collected time of day."
+          },
+          "missingReason": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "NOT_PERFORMED"
+            ]
+          },
+          "location": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "regionId",
+              "atlasVersion"
+            ],
+            "properties": {
+              "regionId": {
+                "type": "string",
+                "maxLength": 160,
+                "description": "Existing clinical-body-v1 region identifier; left/right anatomy requires matching common side."
+              },
+              "atlasVersion": {
+                "const": "clinical-body-v1"
+              }
+            }
           }
         }
       }

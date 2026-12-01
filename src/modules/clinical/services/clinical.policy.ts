@@ -1,4 +1,4 @@
-import {CLINICAL_GROUPS, type RecordKind, type TemplateData} from '../clinical.types.js';
+import {CLINICAL_GROUPS, type RecordKind, type TemplateData, type MovementContextV1, type PainContextV1} from '../clinical.types.js';
 export class ClinicalError extends Error {constructor(public statusCode:number,message:string,public code='CLINICAL_VALIDATION'){super(message);}}
 export function fail(message:string,code='CLINICAL_VALIDATION',statusCode=400):never {throw new ClinicalError(statusCode,message,code);}
 export function object(value:unknown):Record<string,any> {if(!value||typeof value!=='object'||Array.isArray(value))fail('Oggetto non valido');return value as Record<string,any>;}
@@ -31,6 +31,138 @@ export function validateTemplate(value:unknown):TemplateData {
  })};
 }
 const sides=['LEFT','RIGHT','BILATERAL','CENTRAL','NA','UNKNOWN'] as const;
+// Stable identities from the existing clinical body chart, not 3D surface anchors.
+const movementRegions = new Set(["front_head","front_neck","front_trunk","front_lumbar","front_left_shoulder","front_right_shoulder","front_left_arm","front_right_arm","front_left_forearm","front_right_forearm","front_left_elbow","front_right_elbow","front_left_hand","front_left_wrist","front_right_hand","front_right_wrist","front_pelvis","front_left_thigh","front_right_thigh","front_left_knee","front_right_knee","front_left_leg","front_right_leg","front_left_ankle","front_right_ankle","front_left_foot","front_right_foot","back_head","back_neck","back_trunk","back_right_shoulder","back_left_shoulder","back_right_arm","back_left_arm","back_right_forearm","back_left_forearm","back_right_hand","back_left_hand","back_right_wrist","back_left_wrist","back_right_elbow","back_left_elbow","back_lumbar","back_pelvis","back_right_thigh","back_left_thigh","back_right_leg","back_left_leg","back_right_knee","back_left_knee","back_right_ankle","back_left_ankle","back_right_foot","back_right_heel","back_left_heel","back_left_foot"]);
+const movementPhases = {
+ SQUAT:['DESCENT','BOTTOM','ASCENT'], STEP:['ASCENT','SUPPORT','RETURN'],
+ WALK:['START','MIDDLE','END'], REACH:['START','MIDDLE','END'], OTHER:['START','MIDDLE','END']
+} as const;
+function movementFields(value:unknown,keys:string[]):Record<string,any>{
+ const result=keep(object(value),keys);if(Object.values(result).some(item=>item===null))fail('I campi del movimento non raccolti devono essere omessi');return result;
+}
+function validateMovement(value:unknown, finding:Record<string,any>):MovementContextV1 {
+ const v=movementFields(value,['schemaVersion','protocolKind','gesture','phase','segment','category','responseCode','reproduction','conditions']);
+ if(v.schemaVersion!==1)fail('Versione del movimento non supportata','UNSUPPORTED_MOVEMENT_VERSION');
+ const protocolKind=choice(v.protocolKind,['FREE_OBSERVATION'] as const,'Tipo di osservazione');
+ const g=movementFields(v.gesture,['code','catalogVersion','description','variant']);
+ const code=choice(g.code,['SQUAT','STEP','WALK','REACH','OTHER'] as const,'Gesto');
+ const catalogVersion=choice(g.catalogVersion,['1'] as const,'Versione del catalogo');
+ const gesture={code,catalogVersion,description:text(g.description,'Descrizione del gesto',240,code==='OTHER'),variant:text(g.variant,'Variante',240)};
+ let phase:MovementContextV1['phase'];
+ if(v.phase!==undefined){
+  const raw=object(v.phase);const scope=choice(raw.scope,['WHOLE_MOVEMENT','PHASE'] as const,'Ambito della fase');
+  const p=movementFields(raw,scope==='PHASE'?['scope','code']:['scope']);
+  phase=scope==='WHOLE_MOVEMENT'?{scope}:{scope,code:choice(p.code,movementPhases[code] as readonly string[],'Fase del gesto')};
+ }
+ let segment:MovementContextV1['segment'];
+ if(v.segment!==undefined){
+  const raw=object(v.segment);const scope=choice(raw.scope,['WHOLE_MOVEMENT','SEGMENT'] as const,'Ambito anatomico');
+  const s=movementFields(raw,scope==='SEGMENT'?['scope','regionId','atlasVersion']:['scope']);
+  if(scope==='WHOLE_MOVEMENT')segment={scope};
+  else {
+   const regionId=text(s.regionId,'Segmento',160,true)!;
+   if(!movementRegions.has(regionId))fail('Segmento anatomico non disponibile');
+   const atlasVersion=choice(s.atlasVersion,['clinical-body-v1'] as const,'Versione anatomica');
+   const requiredSide=regionId.includes('_left_')?'LEFT':regionId.includes('_right_')?'RIGHT':null;
+   if(requiredSide&&finding.side!==requiredSide)fail('Lato non coerente con il segmento anatomico');
+   segment={scope,regionId,atlasVersion};
+  }
+ }
+ const category=choice(v.category,['PAIN','CONTROL','SUPPORT','OTHER'] as const,'Categoria');
+ let responseCode:MovementContextV1['responseCode'];
+ if(v.responseCode!==undefined){
+  if(category==='CONTROL')responseCode=choice(v.responseCode,['NONE','MEDIAL','LATERAL','COMPENSATION','INTERRUPTED','NOT_ASSESSABLE'] as const,'Risposta di controllo');
+  else if(category==='SUPPORT')responseCode=choice(v.responseCode,['SYMMETRIC','ASYMMETRIC','UNSTABLE','NOT_ASSESSABLE'] as const,'Risposta di appoggio');
+  else fail('La categoria non prevede una risposta codificata');
+  if(['MEDIAL','LATERAL'].includes(responseCode)&&!(segment?.scope==='SEGMENT'&&segment.regionId.endsWith('_knee')))fail('La deviazione richiede un segmento del ginocchio');
+  if(responseCode==='NOT_ASSESSABLE'&&finding.collectionState!=='NOT_ASSESSABLE')fail('Lo stato deve indicare non valutabile');
+  if(finding.collectionState==='NOT_ASSESSABLE'&&responseCode!=='NOT_ASSESSABLE')fail('Una rilevazione non valutabile non può contenere una risposta osservata');
+  if(['NOT_COLLECTED','DECLINED'].includes(finding.collectionState))fail('Una rilevazione non raccolta non può contenere una risposta');
+ }
+ let reproduction:MovementContextV1['reproduction'];
+ if(v.reproduction!==undefined){
+  if(category!=='PAIN')fail('La riproduzione del sintomo riguarda il dolore');
+  if(['NOT_COLLECTED','NOT_ASSESSABLE','DECLINED'].includes(finding.collectionState))fail('Una rilevazione non raccolta non può contenere la riproduzione del sintomo');
+  reproduction=choice(v.reproduction,['YES','NO','UNKNOWN'] as const,'Riproduzione del sintomo');
+ }
+ let conditions:MovementContextV1['conditions'];
+ if(v.conditions!==undefined){
+  const c=movementFields(v.conditions,['execution','repetitions','stepHeightCm','supportingSide','externalSupport','personAssistance','notes']);
+  const execution=c.execution===undefined?undefined:choice(c.execution,['COMPLETED','PARTIAL','NOT_EXECUTABLE'] as const,'Esecuzione');
+  const repetitions=numeric(c.repetitions,'Ripetizioni',0);
+  if(repetitions!==undefined&&!Number.isSafeInteger(repetitions))fail('Le ripetizioni devono essere un numero intero');
+  if(execution==='NOT_EXECUTABLE'&&repetitions!==undefined&&repetitions>0)fail('Un gesto non eseguibile non può avere ripetizioni completate');
+  const stepHeightCm=numeric(c.stepHeightCm,'Altezza del gradino',0);
+  if(stepHeightCm!==undefined&&code!=='STEP')fail('L’altezza del gradino richiede il gesto Gradino');
+  if(c.supportingSide!==undefined&&code!=='STEP')fail('Il lato di appoggio richiede il gesto Gradino');
+  conditions={execution,repetitions,stepHeightCm,supportingSide:c.supportingSide===undefined?undefined:choice(c.supportingSide,['LEFT','RIGHT','BILATERAL'] as const,'Lato di appoggio'),externalSupport:text(c.externalSupport,'Appoggio esterno',240),personAssistance:text(c.personAssistance,'Assistenza della persona',240),notes:text(c.notes,'Condizioni')};
+ }
+ if(finding.intensity!==undefined&&finding.intensity!==null||finding.observationId!==undefined&&finding.observationId!==null||finding.bodyPoint!==undefined)fail('Il movimento descrittivo non accetta intensità, misure o punti 2D');
+ return {schemaVersion:1,protocolKind,gesture,...(phase?{phase}:{}),...(segment?{segment}:{}),category,...(responseCode?{responseCode}:{}),...(reproduction?{reproduction}:{}),...(conditions?{conditions}:{})};
+}
+/** Validate the complete persisted format before allowing a v1 writer to replace it. */
+export function supportsMovementFinding(data:Record<string,any>):boolean {
+ if(data.movement===undefined)return true;
+ try{validateRecordData('FINDING',data);return true;}catch{return false;}
+}
+export function assertMovementFindingUpdate(previous:Record<string,any>,next:Record<string,any>):void {
+ object(next);
+ const hadMovement=previous.movement!==undefined;const hasMovement=next.movement!==undefined;
+ if(hadMovement&&!supportsMovementFinding(previous))fail('Questo formato del movimento è consultabile ma non modificabile','UNSUPPORTED_MOVEMENT_VERSION',409);
+ if(hadMovement!==hasMovement)fail('Il tipo di rilevazione non può essere convertito. Crea una nuova rilevazione distinta.','MOVEMENT_SCHEMA_CHANGE',409);
+}
+function painFields(value:unknown,keys:string[]):Record<string,any>{
+ const result=keep(object(value),keys);if(Object.values(result).some(item=>item===null))fail('I campi del dolore non raccolti devono essere omessi');return result;
+}
+function validatePain(value:unknown,finding:Record<string,any>):PainContextV1 {
+ const v=painFields(value,['schemaVersion','contextType','activity','timeframe','periodText','observedOn','missingReason','location']);
+ if(v.schemaVersion!==1)fail('Versione del dolore non supportata','UNSUPPORTED_PAIN_VERSION');
+ if(finding.movement!==undefined)fail('Dolore e movimento richiedono rilevazioni distinte');
+ if(finding.code!=='pain_nrs'||(finding.scale!==undefined&&finding.scale!=='0_10'))fail('Il dolore richiede il codice pain_nrs e la scala NRS 0-10');
+ if(finding.observationId!=null)fail('La misura del dolore viene collegata dal server');
+ for(const key of ['bodyPoint','region','method','unit'])if(finding[key]!=null)fail('Il dolore usa sede e protocollo dedicati: '+key+' non ammesso');
+ const contextType=v.contextType===undefined?undefined:choice(v.contextType,['NOW','REST','ACTIVITY','WORST'] as const,'Contesto del dolore');
+ const timeframe=v.timeframe===undefined?undefined:choice(v.timeframe,['NOW','LAST_24_HOURS','LAST_7_DAYS','OTHER'] as const,'Periodo del dolore');
+ const missingReason=v.missingReason===undefined?undefined:choice(v.missingReason,['UNKNOWN','NOT_PERFORMED'] as const,'Motivo del dato mancante');
+ const intensity=numeric(finding.intensity,'Intensità',0,10);
+ if(intensity!==undefined&&(!Number.isInteger(intensity)||!['PRESENT','ABSENT'].includes(finding.collectionState)||(finding.collectionState==='ABSENT'&&intensity!==0)))fail('Intensità NRS e stato del dolore non coerenti');
+ if(missingReason&&intensity!==undefined)fail('Numero e motivo del dato mancante sono alternativi');
+ if(missingReason==='UNKNOWN'&&!['PRESENT','UNCERTAIN','NOT_ASSESSABLE'].includes(finding.collectionState))fail('Intensità sconosciuta e stato del dolore non coerenti');
+ if(missingReason==='NOT_PERFORMED'&&(contextType!=='ACTIVITY'||!['NOT_COLLECTED','NOT_ASSESSABLE'].includes(finding.collectionState)))fail('Attività non svolta richiede contesto attività e stato non raccolto o non valutabile');
+ let observedOn:string|undefined;
+ if(v.observedOn!==undefined){
+  if(typeof v.observedOn!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v.observedOn)||!Number.isFinite(Date.parse(v.observedOn+'T00:00:00.000Z'))||new Date(v.observedOn+'T00:00:00.000Z').toISOString().slice(0,10)!==v.observedOn)fail('Data clinica non valida');
+  observedOn=v.observedOn;
+ }
+ let location:PainContextV1['location'];
+ if(v.location!==undefined){
+  const l=painFields(v.location,['regionId','atlasVersion']);const regionId=text(l.regionId,'Sede del dolore',160,true)!;
+  if(!movementRegions.has(regionId))fail('Sede anatomica non disponibile');
+  const atlasVersion=choice(l.atlasVersion,['clinical-body-v1'] as const,'Versione anatomica');
+  const requiredSide=regionId.includes('_left_')?'LEFT':regionId.includes('_right_')?'RIGHT':null;
+  if(requiredSide&&finding.side!==requiredSide)fail('Lato non coerente con la sede anatomica');
+  location={regionId,atlasVersion};
+ }
+ return {schemaVersion:1,...(contextType?{contextType}:{}),activity:text(v.activity,'Attività',240),...(timeframe?{timeframe}:{}),periodText:text(v.periodText,'Descrizione del periodo',240),...(observedOn?{observedOn}:{}),...(missingReason?{missingReason}:{}),...(location?{location}:{})};
+}
+/** The server-derived link is the only field excluded from complete persisted-format validation. */
+export function supportsPainFinding(data:Record<string,any>):boolean {
+ if(data.pain===undefined)return true;
+ try{if(data.observationId!=null)uuid(data.observationId,'Rilevazione');validateRecordData('FINDING',{...data,observationId:undefined});return true;}catch{return false;}
+}
+export function assertPainFindingUpdate(previous:Record<string,any>,next:Record<string,any>):void {
+ object(next);const hadPain=previous.pain!==undefined;const hasPain=next.pain!==undefined;
+ if(hadPain&&!supportsPainFinding(previous))fail('Questo formato del dolore è consultabile ma non modificabile','UNSUPPORTED_PAIN_VERSION',409);
+ if(hadPain!==hasPain)fail('Il tipo di rilevazione non può essere convertito. Crea una nuova rilevazione distinta.','PAIN_SCHEMA_CHANGE',409);
+}
+/** Explicit clinical context only: the date is separate so different days may form a trend. */
+export function painObservationContext(data:Record<string,any>){
+ const p=data.pain;
+ return {schemaVersion:1,problemId:data.problemId??null,location:p.location?{regionId:p.location.regionId,atlasVersion:p.location.atlasVersion}:null,side:data.side??null,source:data.source,contextType:p.contextType??null,activity:p.activity??null,timeframe:p.timeframe??null,periodText:p.periodText??null};
+}
+export function painMeasurementComplete(data:Record<string,any>):boolean {
+ const p=data.pain;return data.intensity!=null&&!!p.observedOn&&!!p.contextType&&(p.contextType!=='ACTIVITY'||!!p.activity)&&(p.contextType!=='WORST'||!!p.timeframe)&&(p.timeframe!=='OTHER'||!!p.periodText);
+}
 export function validateRecordData(kind:RecordKind,value:unknown):Record<string,any>{
  const data=object(value);
  switch(kind){
@@ -43,12 +175,14 @@ export function validateRecordData(kind:RecordKind,value:unknown):Record<string,
  return {...v,description:text(v.description,'Descrizione'),metricCode:text(v.metricCode,'Parametro',160),baselineObservationId:uuid(v.baselineObservationId,'Misura iniziale',false),target:numeric(v.target,'Obiettivo'),unit:text(v.unit,'Unità',80),dueDate:date(v.dueDate,'Scadenza'),state:choice(v.state,['NOT_STARTED','IN_PROGRESS','ACHIEVED','SUSPENDED','ARCHIVED'],'Stato obiettivo','NOT_STARTED')};
  }
  case 'FINDING':{
- const v=keep(data,['problemId','code','label','source','collectionState','intensity','scale','unit','side','region','method','notes','observationId','bodyPoint']);
+ const v=keep(data,['problemId','code','label','source','collectionState','intensity','scale','unit','side','region','method','notes','observationId','bodyPoint','movement','pain']);
  const scale=choice(v.scale,['0_10','0_100'] as const,'Scala','0_10');const intensity=numeric(v.intensity,'Intensità',0,scale==='0_10'?10:100);
  const state=choice(v.collectionState,['NOT_COLLECTED','PRESENT','ABSENT','UNCERTAIN','NOT_ASSESSABLE','DECLINED'],'Stato');
  if(['NOT_COLLECTED','NOT_ASSESSABLE','DECLINED'].includes(state)&&(intensity!==undefined||v.observationId))fail('Una rilevazione non raccolta non può avere un risultato');
+ const movement=v.movement===undefined?undefined:validateMovement(v.movement,v);
+ const pain=v.pain===undefined?undefined:validatePain(v.pain,v);
  let point;if(v.bodyPoint){const p=object(v.bodyPoint);point={x:numeric(p.x,'Posizione X',0,1),y:numeric(p.y,'Posizione Y',0,1),view:choice(p.view,['front','back'],'Vista')};if(point.x===undefined||point.y===undefined)fail('Coordinate mancanti');}
- return {problemId:uuid(v.problemId,'Problema',false),code:text(v.code,'Codice',160,true),label:text(v.label,'Etichetta',180),source:choice(v.source,['PATIENT','CAREGIVER','PROFESSIONAL','DOCUMENT','DEVICE'],'Fonte'),collectionState:state,intensity:intensity??null,scale,unit:text(v.unit,'Unità',80),side:v.side===undefined?undefined:choice(v.side,sides,'Lato'),region:text(v.region,'Sede',160),method:text(v.method,'Metodo',200),notes:text(v.notes,'Note'),observationId:uuid(v.observationId,'Rilevazione',false),bodyPoint:point};
+ return {problemId:uuid(v.problemId,'Problema',false),code:text(v.code,'Codice',160,true),label:text(v.label,'Etichetta',180),source:choice(v.source,['PATIENT','CAREGIVER','PROFESSIONAL','DOCUMENT','DEVICE'],'Fonte'),collectionState:state,intensity:intensity??null,scale,unit:text(v.unit,'Unità',80),side:v.side===undefined?undefined:choice(v.side,sides,'Lato'),region:text(v.region,'Sede',160),method:text(v.method,'Metodo',200),notes:text(v.notes,'Note'),observationId:uuid(v.observationId,'Rilevazione',false),bodyPoint:point,...(movement?{movement}:{}),...(pain?{pain}:{})};
  }
  case 'PROGRAM':{
  const v=keep(data,['discipline','items','objectiveIds','instructions','frequency']);const discipline=choice(v.discipline,['PHYSIO','PT'],'Professione');
@@ -89,4 +223,8 @@ export function mayReadRecord(record:{authorUserId:string;visibility:string;stat
  if(record.authorUserId===userId)return true;return record.status==='CONFIRMED'&&(record.visibility==='OPERATIONAL'||level==='CLINICAL');
 }
 export function assertPathTransition(current:string,next:string){if(current===next)return;if(!({ACTIVE:['SUSPENDED','COMPLETED'],SUSPENDED:['ACTIVE','COMPLETED'],COMPLETED:[]} as Record<string,string[]>)[current]?.includes(next))fail('Transizione del percorso non consentita','INVALID_STATE',409);}
-export function comparableKey(observation:any):string{return JSON.stringify([observation.metricCode,observation.unit,observation.side,observation.metadata?.protocol??null,observation.metadata?.protocolVersion??null,observation.calculationMethod??null,observation.metadata?.method??null,observation.aggregation??null,observation.provenance,observation.sourceId??null,observation.metadata?.source??null,observation.metadata?.clinicalSide??null]);}
+export function comparableKey(observation:any):string{const key:any[]=[observation.metricCode,observation.unit,observation.side,observation.metadata?.protocol??null,observation.metadata?.protocolVersion??null,observation.calculationMethod??null,observation.metadata?.method??null,observation.aggregation??null,observation.provenance,observation.sourceId??null,observation.metadata?.source??null,observation.metadata?.clinicalSide??null];
+ const p=observation.metadata?.painContext;
+ if(p){key.push(['PAIN_NRS_V1',p.schemaVersion,p.problemId??null,p.location?.atlasVersion??null,p.location?.regionId??null,p.side??null,p.source??null,p.contextType??null,p.activity??null,p.timeframe??null,p.periodText??null]);if(!p.problemId||!p.location)key.push(observation.id);}
+ return JSON.stringify(key);
+}
