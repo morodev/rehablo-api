@@ -13,9 +13,9 @@ import {ClinicalOperation} from '../../clinical/models/clinical.model.js';
 import {saveTest,getUserTestInstances} from '../../human-body/controllers/testInstance.controller.js';
 
 const transaction={LOCK:{SHARE:'SHARE',UPDATE:'UPDATE'}} as any;
-const ids={actor:'30000000-0000-4000-8000-000000000001',patient:'30000000-0000-4000-8000-000000000002',evaluation:'30000000-0000-4000-8000-000000000003',test:'30000000-0000-4000-8000-000000000004',point:'30000000-0000-4000-8000-000000000005',operation:'30000000-0000-4000-8000-000000000006'};
+const ids={structure:'30000000-0000-4000-8000-000000000007',actor:'30000000-0000-4000-8000-000000000001',patient:'30000000-0000-4000-8000-000000000002',evaluation:'30000000-0000-4000-8000-000000000003',test:'30000000-0000-4000-8000-000000000004',point:'30000000-0000-4000-8000-000000000005',operation:'30000000-0000-4000-8000-000000000006'};
 const row=(v:any)=>({...v,get:(key:any)=>typeof key==='string'?v[key]:{...v}});
-function request(body:any={}){return {tenantSchema:'fixture',user:{id:ids.actor},access:{scope:'own',userId:ids.actor,structureId:null},body:{patientId:ids.patient,testId:ids.test,...body},query:{},params:{}} as any;}
+function request(body:any={}){return {tenantSchema:'fixture',user:{id:ids.actor},access:{scope:'own',userId:ids.actor,structureId:ids.structure},body:{patientId:ids.patient,testId:ids.test,...body},query:{},params:{}} as any;}
 function invoke(handler:any,req:any):Promise<any>{return new Promise(resolve=>{let status=200;const res={status(n:number){status=n;return res;},json(body:any){resolve({status,body});return res;}};handler(req,res,(error:any)=>resolve({error}));});}
 function fixture(t:any,{failSave=false,closed=false}={}){
  const state={points:[] as any[],tests:[] as any[],rollback:false,where:null as any};
@@ -23,8 +23,8 @@ function fixture(t:any,{failSave=false,closed=false}={}){
  const operations=new Map<string,any>();
  t.mock.method(sequelize,'transaction',async(callback:any)=>{try{return await callback(transaction);}catch(error){state.rollback=true;throw error;}});
  t.mock.method(sequelize,'query',async()=>[]);
- t.mock.method(Patient,'schema',()=>({findOne:async()=>row({id:ids.patient,structureId:null})}));
- t.mock.method(Evaluation,'schema',()=>({findByPk:async()=>row({id:ids.evaluation,patientId:ids.patient,userId:ids.actor,status:closed?'COMPLETED':'DRAFT',createdAt:new Date(),structureId:null})}));
+ t.mock.method(Patient,'schema',()=>({findOne:async()=>row({id:ids.patient,structureId:ids.structure}),findAll:async({where}:any)=>{assert.deepEqual(where.id[Op.in],[ids.patient]);assert.equal(where.archivedAt,null);return [row({id:ids.patient,structureId:ids.structure})];}}));
+ t.mock.method(Evaluation,'schema',()=>({findByPk:async()=>row({id:ids.evaluation,patientId:ids.patient,userId:ids.actor,status:closed?'COMPLETED':'DRAFT',createdAt:new Date(),structureId:ids.structure})}));
  t.mock.method(Test,'findByPk',async()=>row(catalog));
  t.mock.method(HumanBodyPoint,'schema',()=>({
  create:async(values:any,options:any)=>{assert.equal(options.transaction,transaction);const point=row({...values,id:ids.point});state.points.push(point);return point;},
@@ -79,5 +79,5 @@ test('historical test text comes from its snapshot and point filters retain own 
  const req=request();req.query={patientId:ids.patient,evaluationId:ids.evaluation,humanBodyPointId:ids.point};
  const result=await invoke(getUserTestInstances,req);
  assert.equal(result.status,200);assert.equal(result.body.data[0].test.name,'Original test');assert.equal(result.body.data[0].test.negativeText,'Original negative');
- assert.deepEqual(state.where[Op.and],[{userId:ids.actor},{patientId:ids.patient,evaluationId:ids.evaluation,humanBodyPointId:ids.point}]);
+ const [scope,filters]=state.where[Op.and];assert.equal(scope.userId,ids.actor);assert.match(scope.patientId[Op.in].val,/visibleStructureIds/);assert.ok(scope.patientId[Op.in].val.includes(ids.structure));assert.deepEqual(filters,{patientId:ids.patient,evaluationId:ids.evaluation,humanBodyPointId:ids.point});
 });

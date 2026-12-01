@@ -71,6 +71,48 @@ export async function ingestObservations(
     const codes = Array.from(new Set(inputs.map((i) => i.metricCode)));
     const dictionary = await loadMetricInfo(codes);
 
+    const {toCreate,skipped}=prepareObservationRows(inputs,ctx,dictionary);
+
+    const created = toCreate.length
+        ? await Observation.schema(schema).bulkCreate(toCreate, { returning: true, transaction:ctx.transaction })
+        : [];
+
+    return { created, skipped };
+}
+
+export interface ListObservationsFilter {
+    patientId?: string;
+    metricCode?: string;
+    humanBodyPointId?: string;
+    evaluationId?: string;
+    /**
+     * Filtro RBAC aggiuntivo (vedi `patientScopeWhere`): restringe le misure ai soli
+     * pazienti visibili all'utente. Passato dal controller, che ha accesso a `req`.
+     */
+    scope?: Record<string, unknown>;
+}
+
+/** Lettura delle Observation di un paziente (o filtrate per metrica/punto/valutazione). */
+export async function listObservations(schema: string, filter: ListObservationsFilter): Promise<Observation[]> {
+    const where: Record<string, unknown> = {};
+    if (filter.patientId) where.patientId = filter.patientId;
+    if (filter.metricCode) where.metricCode = filter.metricCode;
+    if (filter.humanBodyPointId) where.humanBodyPointId = filter.humanBodyPointId;
+    if (filter.evaluationId) where.evaluationId = filter.evaluationId;
+
+    return Observation.schema(schema).findAll({
+        where: withScope(filter.scope ?? {}, where),
+        order: [
+            ['effectiveDateTime', 'DESC'],
+            ['metricCode', 'ASC']
+        ]
+    });
+}
+
+
+
+/** Shared pure validation used by persistence and the explicit import preview. */
+export function prepareObservationRows(inputs:ObservationInput[],ctx:IngestContext,dictionary:Record<string,MetricInfo>){
     const toCreate: any[] = [];
     const skipped: { input: ObservationInput; reason: string }[] = [];
 
@@ -120,40 +162,5 @@ export async function ingestObservations(
         });
     }
 
-    const created = toCreate.length
-        ? await Observation.schema(schema).bulkCreate(toCreate, { returning: true, transaction:ctx.transaction })
-        : [];
-
-    return { created, skipped };
+    return {toCreate,skipped};
 }
-
-export interface ListObservationsFilter {
-    patientId?: string;
-    metricCode?: string;
-    humanBodyPointId?: string;
-    evaluationId?: string;
-    /**
-     * Filtro RBAC aggiuntivo (vedi `patientScopeWhere`): restringe le misure ai soli
-     * pazienti visibili all'utente. Passato dal controller, che ha accesso a `req`.
-     */
-    scope?: Record<string, unknown>;
-}
-
-/** Lettura delle Observation di un paziente (o filtrate per metrica/punto/valutazione). */
-export async function listObservations(schema: string, filter: ListObservationsFilter): Promise<Observation[]> {
-    const where: Record<string, unknown> = {};
-    if (filter.patientId) where.patientId = filter.patientId;
-    if (filter.metricCode) where.metricCode = filter.metricCode;
-    if (filter.humanBodyPointId) where.humanBodyPointId = filter.humanBodyPointId;
-    if (filter.evaluationId) where.evaluationId = filter.evaluationId;
-
-    return Observation.schema(schema).findAll({
-        where: withScope(filter.scope ?? {}, where),
-        order: [
-            ['effectiveDateTime', 'DESC'],
-            ['metricCode', 'ASC']
-        ]
-    });
-}
-
-

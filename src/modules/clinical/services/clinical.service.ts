@@ -1,3 +1,6 @@
+import catalog from '../clinical.assessment.catalog.js';
+import {assessmentTrialRowId,assessmentTrialSnapshot} from './clinical.assessment-comparison.js';
+import {validatePatientHistory,assertTemplateResponseSnapshot} from './clinical.completion.policy.js';
 import type {Request} from 'express';
 import {Op, type Transaction} from 'sequelize';
 import {createHash} from 'node:crypto';
@@ -16,9 +19,9 @@ import Evaluation from '../../evaluations/models/evaluation.model.js';
 import {assertEvaluationEditable,isEvaluationEditable} from '../../evaluations/services/evaluationGuard.js';
 import Observation from '../../measurements/models/observation.model.js';
 import RawFile from '../../measurements/models/rawFile.model.js';
-import {CarePath,CarePathMember,ClinicalRecord,ClinicalOperation,ClinicalAudit,EvaluationTemplate,EvaluationPreference,ClinicalPublication} from '../models/clinical.model.js';
+import {CarePath,CarePathMember,ClinicalRecord,ClinicalOperation,ClinicalAudit,EvaluationTemplate,EvaluationPreference,ClinicalPublication,PatientClinicalHistory} from '../models/clinical.model.js';
 import type {ClinicalCapabilities,ClinicalVisibility,RecordKind} from '../clinical.types.js';
-import {fail,uuid,text,choice,expectedVersion,validateRecordData,validateTemplate,mayReadRecord,assertPathTransition,comparableKey,assertMovementFindingUpdate,supportsMovementFinding,assertPainFindingUpdate,supportsPainFinding,painObservationContext,painMeasurementComplete} from './clinical.policy.js';
+import {fail,uuid,text,choice,expectedVersion,validateRecordData,validateTemplate,mayReadRecord,assertPathTransition,comparableKey,assertMovementFindingUpdate,supportsMovementFinding,assertPainFindingUpdate,supportsPainFinding,painObservationContext,painMeasurementComplete,supportsProblemPainDetails,assertProblemPainDetailsUpdate,supportsProblemNarrative,assertProblemNarrativeUpdate,supportsProblemStiffnessDetails,assertProblemStiffnessDetailsUpdate,supportsCompletionData,assertCompletionUpdate} from './clinical.policy.js';
 
 export interface ClinicalAccess {path:CarePath;level:ClinicalVisibility;canManageMembers:boolean;canContribute:boolean;userId:string;role:string;structureId:string;}
 const clinicalRoles=['OWNER','THERAPIST','PHYSIATRIST','ORTHOPEDIST','EXTERNAL_COLLABORATOR'];
@@ -47,7 +50,7 @@ export async function getClinicalCapabilities(req:Request,transaction?:Transacti
  const flags=(tenant?.get('featureFlags') as any)?.clinical??{};
  const canRead=clinicalRoles.includes(actor.role)||actor.role==='PERSONAL_TRAINER';
  const canWrite=canRead&&(resolveGrantedScope(actor.permissions,'evaluation','create')!==null||resolveGrantedScope(actor.permissions,'protocol','create')!==null);
- return {enabled:flags.enabled===true,medicalEnabled:flags.medicalEnabled===true,trainingEnabled:flags.trainingEnabled===true,canManage:actor.role==='OWNER',canRead,canWrite,integrations:{ai:false,dictation:false,directDevices:false},findingSchemas:{movement:1,pain:1}};
+ return {enabled:flags.enabled===true,medicalEnabled:flags.medicalEnabled===true,trainingEnabled:flags.trainingEnabled===true,canManage:actor.role==='OWNER',canRead,canWrite,integrations:{ai:false,dictation:false,directDevices:false},findingSchemas:{movement:1,pain:1,assessment:1,templateResponse:1,comparison:1,reassessment:1},problemSchemas:{painDetails:1,narrative:1,stiffnessDetails:1,clinicalDetails:1,locationDetails:1},documentSchemas:{videoAnalysis:1},patientHistorySchema:1,programItemSchemas:{details:1},sessionResultSchemas:{details:1,setDetails:1}};
 }
 export async function setClinicalCapabilities(req:Request,body:any){
  return sequelize.transaction(async transaction=>{
@@ -79,6 +82,10 @@ export async function assertClinicalWrite(req:Request,access:ClinicalAccess,tran
 }
 export async function assertRecordEditable(req:Request,record:ClinicalRecord,access:ClinicalAccess,transaction:Transaction){
  await assertClinicalWrite(req,access,transaction,recordModule(record.kind,record.data,access));
+ if(!supportsCompletionData(record.kind,record.data))fail('Formato clinico consultabile ma non modificabile','UNSUPPORTED_CLINICAL_SCHEMA',409);
+ if(record.kind==='PROBLEM'&&!supportsProblemStiffnessDetails(record.data))fail('Questo formato della rigidità è consultabile ma non modificabile','UNSUPPORTED_STIFFNESS_DETAILS_VERSION',409);
+ if(record.kind==='PROBLEM'&&!supportsProblemNarrative(record.data))fail('Questo formato della narrativa è consultabile ma non modificabile','UNSUPPORTED_PROBLEM_NARRATIVE_VERSION',409);
+ if(record.kind==='PROBLEM'&&!supportsProblemPainDetails(record.data))fail('Questo formato degli approfondimenti è consultabile ma non modificabile','UNSUPPORTED_PAIN_DETAILS_VERSION',409);
  if(record.kind==='FINDING'&&!supportsPainFinding(record.data))fail('Questo formato del dolore è consultabile ma non modificabile','UNSUPPORTED_PAIN_VERSION',409);
  if(record.kind==='FINDING'&&!supportsMovementFinding(record.data))fail('Questo formato del movimento è consultabile ma non modificabile','UNSUPPORTED_MOVEMENT_VERSION',409);
  if(record.authorUserId!==access.userId)fail('Puoi modificare soltanto i tuoi contributi','CLINICAL_ACCESS',403);
@@ -190,7 +197,8 @@ export async function recordDto(req:Request,record:ClinicalRecord,access:Clinica
  const module=recordModule(record.kind,record.data,access);const moduleEnabled=caps.enabled&&(module!=='medical'||caps.medicalEnabled)&&(module!=='training'||caps.trainingEnabled);
  const canMutate=moduleEnabled&&(!medicalKinds.includes(record.kind)||doctors.includes(access.role));
  const supportedFinding=record.kind!=='FINDING'||(supportsMovementFinding(record.data)&&supportsPainFinding(record.data));
- const canEdit=canMutate&&supportedFinding&&access.canContribute&&access.path.status==='ACTIVE'&&record.authorUserId===access.userId&&daily&&(['PROBLEM','GOAL'].includes(record.kind)||record.status==='DRAFT')&&!['ARCHIVED','CANCELLED'].includes(record.status);
+ const supportedProblem=record.kind!=='PROBLEM'||(supportsProblemPainDetails(record.data)&&supportsProblemNarrative(record.data)&&supportsProblemStiffnessDetails(record.data));
+ const canEdit=canMutate&&supportedFinding&&supportedProblem&&supportsCompletionData(record.kind,record.data)&&access.canContribute&&access.path.status==='ACTIVE'&&record.authorUserId===access.userId&&daily&&(['PROBLEM','GOAL'].includes(record.kind)||record.status==='DRAFT')&&!['ARCHIVED','CANCELLED'].includes(record.status);
  const publication=await ClinicalPublication.schema(req.tenantSchema!).findOne({where:{recordId:record.id},transaction});
  return {...plain(record),publishedToPatient:!!publication&&!publication.revokedAt&&publication.sourceVersion===record.version,publicationRevokedAt:publication?.revokedAt??null,capabilities:{canEdit,canConfirm:canEdit&&record.status==='DRAFT',canRevise:canMutate&&access.canContribute&&access.path.status==='ACTIVE'&&['PROGRAM','REPORT','PRESCRIPTION'].includes(record.kind)&&record.status==='CONFIRMED',canPublish:moduleEnabled&&(record.authorUserId===access.userId||access.canManageMembers)&&record.status==='CONFIRMED'&&['PROGRAM','REPORT','DOCUMENT'].includes(record.kind)}};
 }
@@ -228,7 +236,11 @@ async function validateLinks(req:Request,access:ClinicalAccess,kind:RecordKind,d
  if(!linkedEval||linkedEval.carePathId!==access.path.id||(linkedEval.userId!==access.userId&&(access.level!=='CLINICAL'||linkedEval.status!=='COMPLETED')))fail('Misura non autorizzata');
  if(kind==='FINDING'&&observation.evaluationId!==evaluationId)fail('La misura non appartiene alla valutazione corrente');
  }
+ if(data.assessment?.kind==='externalQuestionnaire'&&data.assessment.answers.documentId){const linked=await loadClinicalRecord(req,data.assessment.answers.documentId,transaction);if(linked.record.carePathId!==access.path.id||linked.record.kind!=='DOCUMENT')fail('Documento del questionario non disponibile');}
+ if(data.templateResponse){const evaluation=await Evaluation.schema(schema).findByPk(evaluationId!,{transaction});assertTemplateResponseSnapshot(data.templateResponse,evaluation?.configurationSnapshot);}
+ if(data.comparison)await snapshotComparison(req,access,data,transaction,recordId);
  if(kind==='DOCUMENT'){
+ if(data.videoAnalysis){if(data.documentType!=='VIDEO')fail('Le annotazioni richiedono un video');if(data.videoAnalysis.comparison){const linked=await loadClinicalRecord(req,data.videoAnalysis.comparison.documentId,transaction);if(linked.record.id===recordId||linked.record.carePathId!==access.path.id||linked.record.kind!=='DOCUMENT'||linked.record.data.documentType!=='VIDEO')fail('Confronto video non disponibile');}}
  const raw=await RawFile.schema(schema).findByPk(data.rawFileId,{transaction});
  if(!raw||raw.tenantId!==getCurrentTenantId(req)||raw.uploadedBy!==access.userId)fail('File non disponibile','NOT_FOUND',404);
  const documentType=raw.mimeType.startsWith('image/')?'PHOTO':raw.mimeType.startsWith('video/')?'VIDEO':'DOCUMENT';
@@ -238,12 +250,14 @@ async function validateLinks(req:Request,access:ClinicalAccess,kind:RecordKind,d
  if(links.some(r=>r.data.rawFileId===data.rawFileId&&r.carePathId!==access.path.id))fail('File già associato ad altro percorso');
  }
  if(kind==='PROGRAM'){
+ for(const item of data.items)for(const [field,expectedKind]of [['problemId','PROBLEM'],['goalId','GOAL']] as const){if(item.details?.[field]){const linked=await loadClinicalRecord(req,item.details[field],transaction);if(linked.record.carePathId!==access.path.id||linked.record.kind!==expectedKind)fail('Collegamento attività non valido');}}
  for(const id of data.objectiveIds??[]){const goal=await loadClinicalRecord(req,id,transaction);if(goal.record.kind!=='GOAL'||goal.record.carePathId!==access.path.id)fail('Obiettivo non valido');}
  if(access.role==='PERSONAL_TRAINER'&&data.discipline!=='PT')fail('Programma non disponibile al ruolo');
  }
  if(kind==='SESSION'){
  const program=await loadClinicalRecord(req,data.programId,transaction);
  if(program.record.kind!=='PROGRAM'||program.record.carePathId!==access.path.id||program.record.status!=='CONFIRMED')fail('Seleziona un programma confermato');
+ if(!supportsCompletionData('PROGRAM',program.record.data))fail('Formato programma consultabile ma non eseguibile','UNSUPPORTED_CLINICAL_SCHEMA',409);
  const current=recordId?await ClinicalRecord.schema(schema).findByPk(recordId,{transaction}):null;
  if(current&&current.data.programId!==data.programId)fail('Il programma della seduta non può essere sostituito');
  const snapshot=current?.data.programSnapshot??clone({id:program.record.id,version:program.record.version,title:program.record.title,...program.record.data});
@@ -251,7 +265,7 @@ async function validateLinks(req:Request,access:ClinicalAccess,kind:RecordKind,d
  if(data.results.some((r:any)=>!itemIds.has(r.itemId)))fail('Attività non appartenente al programma della seduta');data.programSnapshot=snapshot;
  }
 }
-async function storePainMeasure(req:Request,access:ClinicalAccess,data:any,evaluationId:string,transaction:Transaction,previous?:ClinicalRecord){
+async function storePainMeasure(req:Request,access:ClinicalAccess,data:any,evaluationId:string,transaction:Transaction,previous?:ClinicalRecord,parentFindingId?:string|null){
  const previousId=previous?.data.observationId;
  const complete=painMeasurementComplete(data);const painContext=painObservationContext(data);
  const side=['LEFT','RIGHT','BILATERAL'].includes(data.side)?data.side:'UNSPECIFIED';
@@ -259,15 +273,15 @@ async function storePainMeasure(req:Request,access:ClinicalAccess,data:any,evalu
  if(previousId){
   const original=await Observation.schema(req.tenantSchema!).findOne({where:{id:previousId,evaluationId,operatorId:access.userId},transaction});
   if(!original||original.patientId!==access.path.patientId||original.metadata?.clinicalFinding!==true||original.metadata?.protocol!=='PAIN_NRS_V1'||original.metadata?.carePathId!==access.path.id)fail('Misura del dolore non modificabile');
-  if(complete&&original.quality!=='INVALID'&&original.value===data.intensity&&original.metricCode==='clinical.pain_nrs'&&original.unit==='score/10'&&original.side===side&&original.metadata?.observedOn===data.pain.observedOn&&new Date(original.effectiveDateTime).getTime()===effectiveDateTime!.getTime()&&comparableKey(plain(original))===comparableKey({...plain(original),metadata:{...original.metadata,painContext}})){data.observationId=original.id;return;}
+  if(complete&&original.quality!=='INVALID'&&original.value===data.intensity&&original.metricCode==='clinical.pain_nrs'&&original.unit==='score/10'&&original.side===side&&original.metadata?.observedOn===data.pain.observedOn&&new Date(original.effectiveDateTime).getTime()===effectiveDateTime!.getTime()&&comparableKey(plain(original))===comparableKey({...plain(original),metadata:{...original.metadata,painContext,...(data.reassessment?{clinicalReassessment:data.reassessment}:{})}})){data.observationId=original.id;return;}
   await original.update({quality:'INVALID',metadata:{...original.metadata,supersededAt:new Date().toISOString(),supersededByUserId:access.userId,supersededReason:'FINDING_DRAFT_CORRECTION'}},{transaction});
  }
  if(!complete){data.observationId=null;return;}
- const observation={tenantId:getCurrentTenantId(req),patientId:access.path.patientId,evaluationId,metricCode:'clinical.pain_nrs',unit:'score/10',side,value:data.intensity,aggregation:'SINGLE' as const,effectiveDateTime:effectiveDateTime!,operatorId:access.userId,quality:'GOOD' as const,provenance:'MANUAL' as const,metadata:{clinicalFinding:true,carePathId:access.path.id,problemId:data.problemId??null,source:data.source,clinicalSide:data.side??null,scale:'0_10',protocol:'PAIN_NRS_V1',protocolVersion:'1',painContext,clinicalDatePrecision:'DAY',observedOn:data.pain.observedOn,supersedesObservationId:previousId??null}};
+ const observation={tenantId:getCurrentTenantId(req),patientId:access.path.patientId,evaluationId,metricCode:'clinical.pain_nrs',unit:'score/10',side,value:data.intensity,aggregation:'SINGLE' as const,effectiveDateTime:effectiveDateTime!,operatorId:access.userId,quality:'GOOD' as const,provenance:'MANUAL' as const,metadata:{clinicalFinding:true,carePathId:access.path.id,problemId:data.problemId??null,source:data.source,clinicalSide:data.side??null,scale:'0_10',protocol:'PAIN_NRS_V1',protocolVersion:'1',painContext,clinicalDatePrecision:'DAY',observedOn:data.pain.observedOn,supersedesObservationId:previousId??null,...(data.reassessment?{clinicalReassessment:{...clone(data.reassessment),parentFindingId:previous?.parentId??parentFindingId}}:{})}};
  const saved=await Observation.schema(req.tenantSchema!).create(observation,{transaction});data.observationId=saved.id;
 }
-async function storeFindingMeasure(req:Request,access:ClinicalAccess,data:any,evaluationId:string,transaction:Transaction,previous?:ClinicalRecord){
- if(data.pain){await storePainMeasure(req,access,data,evaluationId,transaction,previous);return;}
+async function storeFindingMeasure(req:Request,access:ClinicalAccess,data:any,evaluationId:string,transaction:Transaction,previous?:ClinicalRecord,parentFindingId?:string|null){
+ if(data.pain){await storePainMeasure(req,access,data,evaluationId,transaction,previous,parentFindingId);return;}
  if(data.movement){if(data.intensity!=null||data.observationId!=null||previous?.data.observationId!=null)fail('Il movimento descrittivo non può generare o sostituire misure');data.observationId=null;return;}
  const previousId=previous?.data.observationId;
  if(data.observationId){const linked=await Observation.schema(req.tenantSchema!).findByPk(data.observationId,{transaction});
@@ -275,12 +289,12 @@ async function storeFindingMeasure(req:Request,access:ClinicalAccess,data:any,ev
  if(previousId){
  const original=await Observation.schema(req.tenantSchema!).findOne({where:{id:previousId,evaluationId,operatorId:access.userId},transaction});
  if(!original)fail('Misura non modificabile');
- if(original.value===data.intensity&&original.metricCode==='clinical.'+data.code&&original.side===(['LEFT','RIGHT','BILATERAL'].includes(data.side)?data.side:'UNSPECIFIED')&&original.metadata?.protocol===(data.method??data.code)&&original.metadata?.source===data.source&&original.metadata?.clinicalSide===(data.side??null)&&original.unit===(data.scale==='0_100'?'score/100':'score/10')){data.observationId=original.id;return;}
+ if(original.value===data.intensity&&original.metricCode==='clinical.'+data.code&&original.side===(['LEFT','RIGHT','BILATERAL'].includes(data.side)?data.side:'UNSPECIFIED')&&original.metadata?.protocol===(data.method??data.code)&&original.metadata?.source===data.source&&original.metadata?.clinicalSide===(data.side??null)&&original.unit===(data.scale==='0_100'?'score/100':'score/10')&&(original.metadata?.clinicalReassessment as any)?.conditionsConfirmed===data.reassessment?.conditionsConfirmed){data.observationId=original.id;return;}
  // Retain the original measurement: supersession is explicit and auditable, never deletion.
  if(original.metadata?.clinicalFinding===true)await original.update({quality:'INVALID',metadata:{...original.metadata,supersededAt:new Date().toISOString(),supersededByUserId:access.userId,supersededReason:'FINDING_DRAFT_CORRECTION'}},{transaction});
  }
  if(data.intensity===null||data.intensity===undefined){data.observationId=null;return;}
- const observation={tenantId:getCurrentTenantId(req),patientId:access.path.patientId,evaluationId,metricCode:'clinical.'+data.code,unit:data.scale==='0_100'?'score/100':'score/10',side:['LEFT','RIGHT','BILATERAL'].includes(data.side)?data.side:'UNSPECIFIED',value:data.intensity,aggregation:'SINGLE' as const,effectiveDateTime:new Date(),operatorId:access.userId,quality:'GOOD' as const,provenance:'MANUAL' as const,metadata:{clinicalFinding:true,carePathId:access.path.id,problemId:data.problemId??null,source:data.source,clinicalSide:data.side??null,scale:data.scale,protocol:data.method??data.code,protocolVersion:'1',supersedesObservationId:previousId??null}};
+ const observation={tenantId:getCurrentTenantId(req),patientId:access.path.patientId,evaluationId,metricCode:'clinical.'+data.code,unit:data.scale==='0_100'?'score/100':'score/10',side:['LEFT','RIGHT','BILATERAL'].includes(data.side)?data.side:'UNSPECIFIED',value:data.intensity,aggregation:'SINGLE' as const,effectiveDateTime:new Date(),operatorId:access.userId,quality:'GOOD' as const,provenance:'MANUAL' as const,metadata:{clinicalFinding:true,carePathId:access.path.id,problemId:data.problemId??null,source:data.source,clinicalSide:data.side??null,scale:data.scale,protocol:data.method??data.code,protocolVersion:'1',supersedesObservationId:previousId??null,...(data.reassessment?{clinicalReassessment:{...clone(data.reassessment),parentFindingId:previous?.parentId??parentFindingId}}:{})}};
  const saved=await Observation.schema(req.tenantSchema!).create(observation,{transaction});data.observationId=saved.id;
 }
 export async function createRecord(req:Request,pathId:string,kind:RecordKind,body:any){return sequelize.transaction(async transaction=>{
@@ -288,33 +302,45 @@ export async function createRecord(req:Request,pathId:string,kind:RecordKind,bod
  await assertClinicalWrite(req,access,transaction,medicalKinds.includes(kind)?'medical':access.path.kind==='TRAINING'?'training':undefined);
  if(medicalKinds.includes(kind)&&!doctors.includes(access.role))fail('Operazione riservata al medico','CLINICAL_ACCESS',403);
  const title=text(body.title,'Titolo',240,true)!;const data=validateRecordData(kind,body.data??{});
+ const parentId=body.parentId===undefined?null:uuid(body.parentId,'Fonte della rivalutazione')!;
+ if(parentId&&kind!=='FINDING')fail('La fonte della rivalutazione richiede una rilevazione');
  const evaluationId=uuid(body.evaluationId,'Valutazione',false)??null;
  const visibility=choice(body.visibility,['CLINICAL','OPERATIONAL'] as const,'Visibilità',access.path.kind==='TRAINING'||kind==='GOAL'?'OPERATIONAL':'CLINICAL');
  if(medicalKinds.includes(kind)&&visibility!=='CLINICAL')fail('I documenti medici richiedono visibilità clinica');
  if(access.level==='OPERATIONAL'&&visibility!=='OPERATIONAL')fail('Visibilità non consentita');
  await validateLinks(req,access,kind,data,evaluationId,transaction);
+ if(parentId||data.reassessment)await validateReassessmentOrigin(req,access,data,evaluationId,parentId,visibility,transaction,false,false);
  await assertClinicalWrite(req,access,transaction,recordModule(kind,data,access));
- return withClinicalOperation(req,body.operationId,'create-'+kind,{pathId,title,data,evaluationId,visibility},transaction,async()=>{
+ const result:any=await withClinicalOperation(req,body.operationId,'create-'+kind,{pathId,title,data,evaluationId,visibility,...(parentId?{parentId}:{})},transaction,async()=>{
+ if(parentId||data.reassessment)await validateReassessmentOrigin(req,access,data,evaluationId,parentId,visibility,transaction);
  if(kind==='SESSION'){const open=await ClinicalRecord.schema(req.tenantSchema!).findAll({where:{carePathId:pathId,authorUserId:access.userId,kind:'SESSION',status:'DRAFT',evaluationId},transaction});const existing=open.find(r=>r.data.programId===data.programId);if(existing)return recordDto(req,existing,access,transaction);}
- if(kind==='FINDING')await storeFindingMeasure(req,access,data,evaluationId!,transaction);
- const record=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:pathId,patientId:access.path.patientId,structureId:access.structureId,authorUserId:access.userId,kind,title,visibility,evaluationId,parentId:null,status:['PROBLEM','GOAL'].includes(kind)?'CONFIRMED':'DRAFT',version:1,data},{transaction});
+ if(kind==='FINDING')await storeFindingMeasure(req,access,data,evaluationId!,transaction,undefined,parentId);
+ assertComparisonVisibility(data,visibility);
+ const record=await ClinicalRecord.schema(req.tenantSchema!).create({carePathId:pathId,patientId:access.path.patientId,structureId:access.structureId,authorUserId:access.userId,kind,title,visibility,evaluationId,parentId,status:['PROBLEM','GOAL'].includes(kind)?'CONFIRMED':'DRAFT',version:1,data},{transaction});
  await audit(req,kind+'_CREATED',transaction,pathId,record.id,1);return recordDto(req,record,access,transaction);
- });});}
+ });
+ if(parentId){const current=await loadClinicalRecord(req,result.id,transaction);return recordDto(req,current.record,current.access,transaction);}
+ return result;});}
 export async function updateRecord(req:Request,id:string,kind:RecordKind,body:any){return sequelize.transaction(async transaction=>{
  const {record,access}=await loadClinicalRecord(req,id,transaction);if(record.kind!==kind)fail('Elemento non trovato','NOT_FOUND',404);
  await assertRecordEditable(req,record,access,transaction);expectedVersion(body.expectedVersion,record.version);
  if(medicalKinds.includes(kind)&&!doctors.includes(access.role))fail('Operazione riservata al medico','CLINICAL_ACCESS',403);
+ assertCompletionUpdate(kind,record.data,body.data===undefined?record.data:body.data);
+ if(kind==='PROBLEM'){const next=body.data===undefined?record.data:body.data;assertProblemPainDetailsUpdate(record.data,next);assertProblemNarrativeUpdate(record.data,next);assertProblemStiffnessDetailsUpdate(record.data,next);}
  if(kind==='FINDING'){assertMovementFindingUpdate(record.data,body.data===undefined?record.data:body.data);assertPainFindingUpdate(record.data,body.data===undefined?record.data:body.data);}
  const previousData={...record.data};if(kind==='DOCUMENT')for(const key of ['fileName','mimeType','sizeBytes','checksumSha256'])delete previousData[key];
  if(kind==='FINDING'&&previousData.pain)delete previousData.observationId;
+ if(kind==='FINDING'&&previousData.comparison){previousData.comparison={...previousData.comparison};delete previousData.comparison.snapshots;}
  const data=validateRecordData(kind,body.data===undefined?previousData:kind==='DOCUMENT'?{...previousData,...body.data}:body.data);
  if(kind==='DOCUMENT'&&data.rawFileId!==record.data.rawFileId)fail('Il documento originale non può essere sostituito');
  if(kind==='FINDING')data.observationId=record.data.observationId;
  await validateLinks(req,access,kind,data,record.evaluationId,transaction,id);
+ if(data.reassessment)await validateReassessmentOrigin(req,access,data,record.evaluationId,record.parentId,body.visibility??record.visibility,transaction,true,false);
  if(kind==='FINDING')await storeFindingMeasure(req,access,data,record.evaluationId!,transaction,record);
  const visibility=body.visibility===undefined?record.visibility:choice(body.visibility,['CLINICAL','OPERATIONAL'] as const,'Visibilità');
  if(medicalKinds.includes(kind)&&visibility!=='CLINICAL')fail('I documenti medici richiedono visibilità clinica');
  if(access.level==='OPERATIONAL'&&visibility!=='OPERATIONAL')fail('Visibilità non consentita');
+ assertComparisonVisibility(data,visibility);
  await record.update({title:body.title===undefined?record.title:text(body.title,'Titolo',240,true),visibility,data,version:record.version+1},{transaction});
  await audit(req,kind+'_UPDATED',transaction,record.carePathId,id,record.version);return recordDto(req,record,access,transaction);});}
 
@@ -354,8 +380,8 @@ export async function createPathEvaluation(req:Request,pathId:string,body:any){r
 export async function getProgress(req:Request,id:string){
  const access=await loadClinicalPath(req,id);const evaluations=await Evaluation.schema(req.tenantSchema!).findAll({where:{carePathId:id,...(access.level==='CLINICAL'?{[Op.or]:[{userId:access.userId},{status:'COMPLETED'}]}:{userId:access.userId,clinicalVisibility:'OPERATIONAL'})},attributes:['id']});
  const observations=await Observation.schema(req.tenantSchema!).findAll({where:{patientId:access.path.patientId,evaluationId:{[Op.in]:evaluations.map(e=>e.id)},quality:{[Op.ne]:'INVALID'},value:{[Op.ne]:null}},order:[['effectiveDateTime','ASC']],limit:10000});
- const groups=new Map<string,any>();
- for(const observation of observations){const o=plain(observation);const key=comparableKey(o);if(!groups.has(key))groups.set(key,{comparisonKey:key,metricCode:o.metricCode,unit:o.unit,side:o.side,method:o.calculationMethod??o.metadata?.method??o.provenance,protocol:o.metadata?.protocol??null,...(o.metadata?.painContext?{painContext:o.metadata.painContext,clinicalDatePrecision:o.metadata.clinicalDatePrecision}:{}),points:[]});groups.get(key).points.push({date:o.effectiveDateTime,value:o.value,observationId:o.id});}
+ const groups=new Map<string,any>(),sourceVersions=new Map<string,Promise<boolean>>();
+ for(const observation of observations){const o=plain(observation);const sourceCurrent=await reassessmentSourceCurrent(req,access,o.metadata?.clinicalReassessment,undefined,sourceVersions);const key=comparableKey(sourceCurrent?o:{...o,metadata:{...o.metadata,clinicalReassessmentSourceCurrent:false}});if(!groups.has(key))groups.set(key,{comparisonKey:key,metricCode:o.metricCode,unit:o.unit,side:o.side,method:o.calculationMethod??o.metadata?.method??o.provenance,protocol:o.metadata?.protocol??null,...(o.metadata?.painContext?{painContext:o.metadata.painContext,clinicalDatePrecision:o.metadata.clinicalDatePrecision}:{}),points:[]});groups.get(key).points.push({date:o.effectiveDateTime,value:o.value,observationId:o.id});}
  return [...groups.values()];
 }
 export async function getTimeline(req:Request,id:string){
@@ -401,3 +427,87 @@ export async function savePreferences(req:Request,body:any){return sequelize.tra
  const data=validateTemplate(body.data);const values={templateId,data,version:(existing?.version??0)+1};
  return existing?existing.update(values,{transaction}):EvaluationPreference.schema(req.tenantSchema!).create({userId:actor.userId,structureId:actor.structureId,...values},{transaction});
  });}
+
+export async function getPatientHistory(req:Request,pathId:string){
+ const access=await loadClinicalPath(req,pathId);if(access.level!=='CLINICAL')fail('Anamnesi non disponibile','NOT_FOUND',404);
+ const row=await PatientClinicalHistory.schema(req.tenantSchema!).findByPk(access.path.patientId);const caps=await getClinicalCapabilities(req);
+ let supported=true;try{if(row)validatePatientHistory(row.data);}catch{supported=false;}
+ return {...(row?plain(row):{patientId:access.path.patientId,version:0,data:{schemaVersion:1,categories:{}}}),capabilities:{canEdit:supported&&caps.enabled&&access.canContribute&&access.path.status==='ACTIVE'&&(access.path.kind!=='TRAINING'||caps.trainingEnabled)}};
+}
+export async function savePatientHistory(req:Request,pathId:string,body:any){return sequelize.transaction(async transaction=>{
+ const access=await loadClinicalPath(req,pathId,transaction);if(access.level!=='CLINICAL')fail('Anamnesi non disponibile','NOT_FOUND',404);
+ await assertClinicalWrite(req,access,transaction,access.path.kind==='TRAINING'?'training':undefined);
+ const data=validatePatientHistory(body.data);
+ return withClinicalOperation(req,body.operationId,'save-patient-history',{patientId:access.path.patientId,expectedVersion:body.expectedVersion,data},transaction,async()=>{
+  await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:schema), hashtext(:key))',{replacements:{schema:req.tenantSchema!,key:'patient-history:'+access.path.patientId},transaction});
+  const existing=await PatientClinicalHistory.schema(req.tenantSchema!).findByPk(access.path.patientId,{transaction,lock:transaction.LOCK.UPDATE});
+  expectedVersion(body.expectedVersion,existing?.version??0);if(existing){try{validatePatientHistory(existing.data);}catch{fail('Anamnesi consultabile ma non modificabile','UNSUPPORTED_CLINICAL_SCHEMA',409);}}
+  const values={data,version:(existing?.version??0)+1,updatedByUserId:access.userId};
+  const row=existing?await existing.update(values,{transaction}):await PatientClinicalHistory.schema(req.tenantSchema!).create({patientId:access.path.patientId,...values},{transaction});
+  await audit(req,'PATIENT_HISTORY_UPDATED',transaction,pathId,undefined,row.version);return {...plain(row),capabilities:{canEdit:true}};
+ });
+});}
+async function snapshotComparison(req:Request,access:ClinicalAccess,data:any,transaction:Transaction,recordId?:string){
+ const previous=recordId?await ClinicalRecord.schema(req.tenantSchema!).findByPk(recordId,{transaction}):null;
+ const old=previous?.data.comparison?.snapshots??[];const snapshots:any[]=[];
+ for(const observationId of data.comparison.observationIds){
+  const observation=await Observation.schema(req.tenantSchema!).findByPk(observationId,{transaction});const before=old.find((s:any)=>s.observationId===observationId);
+  if(!observation){if(!before)fail('Misura non disponibile','NOT_FOUND',404);snapshots.push({...before,status:'UNAVAILABLE'});continue;}
+  const evaluation=observation.evaluationId?await Evaluation.schema(req.tenantSchema!).findByPk(observation.evaluationId,{transaction}):null;
+  if(observation.patientId!==access.path.patientId||!evaluation||evaluation.carePathId!==access.path.id||(evaluation.userId!==access.userId&&(access.level!=='CLINICAL'||evaluation.status!=='COMPLETED'))||(access.level==='OPERATIONAL'&&evaluation.clinicalVisibility!=='OPERATIONAL'))fail('Misura non disponibile','NOT_FOUND',404);
+  const sourceCurrent=await reassessmentSourceCurrent(req,access,observation.metadata?.clinicalReassessment,transaction);
+  const reassessmentState=!sourceCurrent?{status:'INVALID',reason:'La fonte della rivalutazione è cambiata o non è più disponibile.'}:observation.metadata?.clinicalReassessment&&(observation.metadata.clinicalReassessment as any).conditionsConfirmed===false?{status:'INVALID',reason:'Le condizioni della rivalutazione non sono state confermate.'}:{};
+  if(before){snapshots.push({...before,rowId:'observation:'+observationId,sourceKind:'OBSERVATION',sourceVisibility:evaluation.clinicalVisibility??'CLINICAL',status:observation.quality==='INVALID'?'INVALID':'AVAILABLE',...reassessmentState});continue;}
+  snapshots.push({observationId,rowId:'observation:'+observationId,sourceKind:'OBSERVATION',sourceVisibility:evaluation.clinicalVisibility??'CLINICAL',status:observation.quality==='INVALID'?'INVALID':'AVAILABLE',metricCode:observation.metricCode,value:observation.value,unit:observation.unit,side:observation.side,aggregation:observation.aggregation,quality:observation.quality,effectiveDateTime:observation.effectiveDateTime,provenance:observation.provenance,sourceId:observation.sourceId,comparisonKey:comparableKey(observation),protocol:observation.metadata?.protocol??null,protocolVersion:observation.metadata?.protocolVersion??null,method:observation.metadata?.method??null,calculationMethod:observation.calculationMethod??null,...reassessmentState});
+ }
+ for(const ref of data.comparison.assessmentTrials??[]){
+  const rowId=assessmentTrialRowId(ref),before=old.find((snapshot:any)=>snapshot.rowId===rowId);
+  let source;try{source=await loadClinicalRecord(req,ref.findingId,transaction);}catch(error){if(before&&[403,404].includes(Number((error as any).statusCode))){snapshots.push({...before,status:'UNAVAILABLE',reason:'La raccolta originale non è più disponibile.'});continue;}throw error;}
+  const record=source.record;
+  if(record.kind!=='FINDING'||record.patientId!==access.path.patientId||record.carePathId!==access.path.id)fail('Prova non disponibile','NOT_FOUND',404);
+  const evaluation=record.evaluationId?await Evaluation.schema(req.tenantSchema!).findByPk(record.evaluationId,{transaction}):null;
+  if(!evaluation||evaluation.patientId!==access.path.patientId||evaluation.carePathId!==access.path.id||(evaluation.userId!==access.userId&&(access.level!=='CLINICAL'||evaluation.status!=='COMPLETED'))||(access.level==='OPERATIONAL'&&evaluation.clinicalVisibility!=='OPERATIONAL'))fail('Prova non disponibile','NOT_FOUND',404);
+  const sourceCurrent=await reassessmentSourceCurrent(req,access,record.data.reassessment?{...record.data.reassessment,parentFindingId:record.parentId}:undefined,transaction);
+  const current=assessmentTrialSnapshot(record,ref,sourceCurrent);current.sourceVisibility=record.visibility==='OPERATIONAL'&&evaluation.clinicalVisibility==='OPERATIONAL'?'OPERATIONAL':'CLINICAL';
+  snapshots.push(before?{...before,sourceVisibility:current.sourceVisibility,status:record.version!==before.sourceVersion?'INVALID':current.status,reason:record.version!==before.sourceVersion?'La fonte è cambiata dopo il salvataggio del confronto.':current.reason}:current);
+ }
+ data.comparison={...data.comparison,snapshots};
+}
+
+function assertComparisonVisibility(data:any,visibility:ClinicalVisibility){if(visibility==='OPERATIONAL'&&data.comparison?.snapshots?.some((row:any)=>row.sourceVisibility!=='OPERATIONAL'))fail('Un confronto con fonti cliniche richiede visibilità clinica','CLINICAL_ACCESS',403);}
+
+async function validateReassessmentOrigin(req:Request,access:ClinicalAccess,data:any,evaluationId:string|null,parentId:string|null,visibility:ClinicalVisibility,transaction:Transaction,allowCurrentObservation=false,validateCurrentSource=true){
+ if(!parentId)fail('La rivalutazione richiede la rilevazione di origine');
+ const source=(await loadClinicalRecord(req,parentId,transaction)).record;
+ if(source.kind!=='FINDING'||source.carePathId!==access.path.id||!source.evaluationId||source.evaluationId===evaluationId||['CANCELLED','ARCHIVED'].includes(source.status))fail('Rilevazione di origine non disponibile');
+ if(visibility==='OPERATIONAL'&&source.visibility!=='OPERATIONAL')fail('La rivalutazione di una fonte clinica richiede visibilità clinica','CLINICAL_ACCESS',403);
+ if(!validateCurrentSource)return;
+ if(source.data.code!==data.code||source.data.problemId!==data.problemId||source.data.assessment?.kind!==data.assessment?.kind||!!source.data.pain!==!!data.pain)fail('Il tipo di raccolta della fonte deve essere conservato');
+ if(!data.reassessment)return;
+ if(data.observationId&&!allowCurrentObservation)fail('La rivalutazione non può riutilizzare una misura precedente');
+ const r=data.reassessment;
+ expectedVersion(r.sourceVersion,source.version);
+ if(source.data.assessment){
+  if(!['rom','strength','balance','walk','step','functionOther'].includes(source.data.assessment.kind)||!r.sourceTrialId)fail('Prova di origine non supportata');
+  const trial=source.data.assessment.answers?.trials?.find((item:any)=>item.id===r.sourceTrialId);
+  const schema=(catalog.schemas as Record<string,any>)[source.data.assessment.kind];
+  const group=schema?.groups.flatMap((item:any)=>item.fields).find((field:any)=>field.key==='trials'&&field.type==='records');
+  const field=group?.fields.find((field:any)=>field.key===r.sourceField&&['number','scale'].includes(field.type));
+  if(!trial||!field)fail('Parametro o prova di origine non disponibile');
+ }else if(r.sourceTrialId||!['intensity','collectionState'].includes(r.sourceField)||source.data.movement||source.data.comparison||source.data.templateResponse)fail('Parametro di origine non supportato');
+}
+
+
+/** Recheck the origin without changing or invalidating the collected value itself. */
+async function reassessmentSourceCurrent(req:Request,access:ClinicalAccess,reference:any,transaction?:Transaction,cache?:Map<string,Promise<boolean>>):Promise<boolean>{
+ if(!reference)return true;
+ const key=String(reference.parentFindingId)+':'+String(reference.sourceVersion);
+ const check=async()=>{
+  if(!reference.parentFindingId)return false;
+  try{
+   const source=(await loadClinicalRecord(req,reference.parentFindingId,transaction)).record;
+   return source.kind==='FINDING'&&source.carePathId===access.path.id&&source.patientId===access.path.patientId&&source.version===reference.sourceVersion&&!['CANCELLED','ARCHIVED'].includes(source.status);
+  }catch(error){if([400,403,404].includes(Number((error as any).statusCode)))return false;throw error;}
+ };
+ if(!cache)return check();if(!cache.has(key))cache.set(key,check());return cache.get(key)!;
+}

@@ -20,7 +20,7 @@ import HumanBodyPoint from '../../human-body/models/humanBodyPoint.model.js';
 import Observation from '../../measurements/models/observation.model.js';
 import MetricDefinition from '../../measurements/models/catalog/metricDefinition.model.js';
 import RawFile from '../../measurements/models/rawFile.model.js';
-import {CarePath,CarePathMember,ClinicalRecord,EvaluationPreference} from '../../clinical/models/clinical.model.js';
+import {CarePath,CarePathMember,ClinicalRecord,ClinicalOperation,EvaluationPreference} from '../../clinical/models/clinical.model.js';
 import {evaluationCapabilities} from '../services/evaluationGuard.js';
 import {assertClinicalWriteContext,clinicalChanges} from '../services/clinicalWriteGuard.js';
 import {visibleClinicalRows,visibleClinicalEvaluations,assertClinicalEvaluationRead,clinicalEvaluationCapabilities} from '../services/clinicalReadGuard.js';
@@ -295,4 +295,24 @@ test('deletion of a point with compiled scales returns a conservative conflict',
  t.mock.method(UserScaleInstance,'schema',(()=>({count:async()=>1})) as any);
  await assert.rejects(deleteClinicalRecord(request(),HumanBodyPoint,'point'),(error:any)=>error.statusCode===409);
  assert.equal(deleted,false);
+});
+
+
+test('optional reassessment operation replays one empty evaluation and rechecks access and current capabilities',async t=>{
+ context(t);
+ const snapshot={items:[{code:'pain',reference:{type:'FIRST'},reassessment:{repropose:false,showDifference:true,showPercentage:false}}]};
+ const source=evaluation({carePathId:ids.path,status:'COMPLETED',notes:'Original conclusion',configurationSnapshot:snapshot}),operations=new Map<string,any>();
+ let created:any,writes=0;
+ t.mock.method(sequelize,'transaction',(async(callback:any)=>callback(transaction)) as any);t.mock.method(sequelize,'query',(async()=>[]) as any);
+ t.mock.method(ClinicalOperation,'schema',()=>({findOne:async({where}:any)=>operations.get(where.operationId),create:async(data:any)=>{operations.set(data.operationId,data);return data;}}));
+ t.mock.method(Evaluation,'schema',(()=>({findOne:async()=>source,findByPk:async()=>created,create:async(data:any)=>{writes++;created=evaluation({...data,id:ids.document});return created;}})) as any);
+ const body={operationId:'10000000-0000-4000-8000-000000000009'};
+ const first=await invoke(reassessEvaluation,request({params:{evaluationId:ids.evaluation},body}));assert.equal(first.status,201);assert.equal(writes,1);
+ const replay=await invoke(reassessEvaluation,request({params:{evaluationId:ids.evaluation},body}));assert.equal(replay.status,201);assert.equal(writes,1);assert.equal(replay.body.data.id,first.body.data.id);
+ assert.deepEqual(created.configurationSnapshot,snapshot);assert.equal(created.notes,null);assert.equal(created.publishedToPatient,false);
+ created=evaluation({...created.get({plain:true}),status:'COMPLETED'});
+ const current=await invoke(reassessEvaluation,request({params:{evaluationId:ids.evaluation},body}));assert.equal(current.body.data.capabilities.canEdit,false);assert.equal(writes,1);
+ const conflicting=await invoke(reassessEvaluation,request({params:{evaluationId:ids.evaluation},body:{...body,title:'Changed'}}));assert.equal(conflicting.error.code,'OPERATION_CONFLICT');
+ t.mock.method(CarePathMember,'schema',()=>({findOne:async()=>null}));
+ const revoked=await invoke(reassessEvaluation,request({params:{evaluationId:ids.evaluation},body}));assert.ok(revoked.error);assert.equal(writes,1);
 });

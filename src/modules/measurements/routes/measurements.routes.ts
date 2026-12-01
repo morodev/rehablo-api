@@ -28,6 +28,7 @@ router.post('/v1/observations', requirePermission('measurement', 'create'), obse
 // --- Canale ③ Import file (CSV) ---
 router.get('/device-sources', requirePermission('measurement', 'read'), importController.sources); // sorgenti con mappatura CSV disponibile
 router.post('/imports/inspect', requirePermission('measurement', 'create'), importController.inspect); // wizard: colonne + anteprima
+router.post('/imports/preview', requirePermission('measurement', 'create'), importController.preview);
 router.post('/imports', requirePermission('measurement', 'create'), importController.importCsv);
 
 // --- Mapping wizard: profili di import (mappature come DATO) ---

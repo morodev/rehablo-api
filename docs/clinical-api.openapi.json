@@ -3080,6 +3080,11 @@
                   },
                   "data": {
                     "$ref": "#/components/schemas/FINDING"
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Source FINDING for reassessment; must be authorized in this path and from another evaluation."
                   }
                 },
                 "required": [
@@ -11056,6 +11061,448 @@
           }
         }
       }
+    },
+    "/care-paths/{id}/patient-history": {
+      "get": {
+        "summary": "Read shared patient history through an authorized clinical path",
+        "tags": [
+          "Clinical"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "const": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PatientHistory"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save patient history with optimistic concurrency and idempotent retry",
+        "tags": [
+          "Clinical"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "data": {
+                    "$ref": "#/components/schemas/PatientHistoryData"
+                  }
+                },
+                "required": [
+                  "operationId",
+                  "expectedVersion",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "const": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PatientHistory"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/imports/preview": {
+      "post": {
+        "summary": "Preview the actual CSV mapping and canonical validation without persistence",
+        "tags": [
+          "Clinical"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "patientId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "csv": {
+                    "type": "string",
+                    "maxLength": 5000000
+                  },
+                  "evaluationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "humanBodyPointId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "rawFileId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "pointToCreate": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "sourceId",
+                  "patientId",
+                  "csv"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "status": {
+                      "const": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "maxLength": 4000
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "observations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          },
+                          "maxItems": 100000
+                        },
+                        "skipped": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          },
+                          "maxItems": 100000
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 4000
+                          },
+                          "maxItems": 100000
+                        },
+                        "rowCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "previewFingerprint": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "observations",
+                        "skipped",
+                        "warnings",
+                        "rowCount",
+                        "previewFingerprint"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Validation, access or concurrency rejection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Pass previewFingerprint to POST /imports to reject changed CSV/profile/dictionary before writing. rawFileId may be attached after preview. Existing import callers that omit the fingerprint retain their ordinary behavior."
+      }
+    },
+    "/evaluation/{evaluationId}/reassess": {
+      "post": {
+        "summary": "Create an empty reassessment preserving setup only",
+        "description": "Existing authorized source evaluation and editable clinical path checks apply on every call. Optional operationId makes retries return the same created evaluation; omitted operationId retains existing behavior. Results, conclusions and patient publication are never copied.",
+        "parameters": [
+          {
+            "name": "evaluationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created evaluation, or replay with its current capabilities"
+          },
+          "409": {
+            "description": "Operation conflict or path not writable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11144,6 +11591,9 @@
           },
           "instructions": {
             "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/ProgramItemDetailsV1"
           }
         },
         "required": [
@@ -11191,6 +11641,9 @@
                 },
                 "distance": {
                   "type": "number"
+                },
+                "details": {
+                  "$ref": "#/components/schemas/SessionSetDetailsV1"
                 }
               },
               "required": []
@@ -11208,6 +11661,9 @@
           },
           "notes": {
             "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/SessionResultDetailsV1"
           }
         },
         "required": [
@@ -11234,7 +11690,8 @@
             ]
           },
           "onset": {
-            "type": "string"
+            "type": "string",
+            "description": "General problem onset or duration, free text (200 characters). This existing field is the single source for the opening narrative question; separate from painDetails.onset."
           },
           "description": {
             "type": "string"
@@ -11247,9 +11704,25 @@
           },
           "priority": {
             "type": "number"
+          },
+          "painDetails": {
+            "$ref": "#/components/schemas/ProblemPainDetailsV1"
+          },
+          "narrative": {
+            "$ref": "#/components/schemas/ProblemNarrativeV1"
+          },
+          "stiffnessDetails": {
+            "$ref": "#/components/schemas/ProblemStiffnessDetailsV1"
+          },
+          "clinicalDetails": {
+            "$ref": "#/components/schemas/ClinicalDetailsV1"
+          },
+          "locationDetails": {
+            "$ref": "#/components/schemas/LocationDetailsV1"
           }
         },
-        "required": []
+        "required": [],
+        "description": "Longitudinal problem. painDetails is optional and may be added explicitly to an existing problem; once present it must be retained by replacement data updates. Omitted data preserves the existing record for title-only updates. Future painDetails versions, unsupported fields and formats remain readable but the complete problem becomes readonly. Generic onset and painDetails.onset are distinct; neither is copied automatically. No Observation is created or modified. narrative records activity and the patient's desired activity independently from painDetails and GOAL records. Both extensions must be retained once present. Unsupported narrative, painDetails or top-level fields on an extended problem make the complete record readonly, including title-only updates and commands. stiffnessDetails is a single optional reported-symptom collection, independent from generic stiffness FINDING records and quantitative Observations. Once present it must be retained together with painDetails and narrative; unsupported formats or fields in any extension make the complete extended problem readonly. No Observation, FINDING, ROM, GOAL or progress series is derived from stiffnessDetails."
       },
       "GOAL": {
         "type": "object",
@@ -11398,6 +11871,18 @@
           },
           "pain": {
             "$ref": "#/components/schemas/PainContextV1"
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/AssessmentV1"
+          },
+          "templateResponse": {
+            "$ref": "#/components/schemas/TemplateResponseV1"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/ComparisonV1"
+          },
+          "reassessment": {
+            "$ref": "#/components/schemas/ReassessmentSourceV1"
           }
         },
         "required": [
@@ -11405,7 +11890,7 @@
           "source",
           "collectionState"
         ],
-        "description": "pain and movement are mutually exclusive immutable finding kinds. Pain uses code pain_nrs, scale 0_10, integer intensity 0..10, PRESENT or ABSENT with zero; no bodyPoint, region, method or unit. UNKNOWN intensity preserves explicit PRESENT/UNCERTAIN/NOT_ASSESSABLE; NOT_PERFORMED requires ACTIVITY and NOT_COLLECTED/NOT_ASSESSABLE. Missing reason and intensity are mutually exclusive."
+        "description": "pain and movement are mutually exclusive immutable finding kinds. Pain uses code pain_nrs, scale 0_10, integer intensity 0..10, PRESENT or ABSENT with zero; no bodyPoint, region, method or unit. UNKNOWN intensity preserves explicit PRESENT/UNCERTAIN/NOT_ASSESSABLE; NOT_PERFORMED requires ACTIVITY and NOT_COLLECTED/NOT_ASSESSABLE. Missing reason and intensity are mutually exclusive. assessment, templateResponse and comparison are mutually exclusive typed collections, separate from pain/movement/scalar observations. Existing typed kinds cannot be converted in place. Structured numeric answers do not implicitly create Observation rows."
       },
       "PROGRAM": {
         "type": "object",
@@ -11629,6 +12114,9 @@
           "problemId": {
             "type": "string",
             "format": "uuid"
+          },
+          "videoAnalysis": {
+            "$ref": "#/components/schemas/VideoAnalysisV1"
           }
         },
         "required": [
@@ -11677,6 +12165,70 @@
           },
           "method": {
             "type": "string"
+          },
+          "fieldDefinitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateFieldDefinition"
+            },
+            "maxItems": 100
+          },
+          "scale": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "unit": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ]
+          },
+          "reference": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "NONE",
+                  "PREVIOUS",
+                  "FIRST",
+                  "EXPLICIT"
+                ]
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "reassessment": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "repropose": {
+                "type": "boolean"
+              },
+              "showDifference": {
+                "type": "boolean"
+              },
+              "showPercentage": {
+                "type": "boolean"
+              }
+            },
+            "description": "Optional display and reproposal rules. Omission preserves legacy behavior; explicit false is retained. Rules are frozen in evaluation configurationSnapshot."
           }
         },
         "required": [
@@ -11750,11 +12302,83 @@
               },
               "pain": {
                 "const": 1
+              },
+              "assessment": {
+                "const": 1
+              },
+              "templateResponse": {
+                "const": 1
+              },
+              "comparison": {
+                "const": 1
+              },
+              "reassessment": {
+                "const": 1
               }
             },
             "required": [
               "movement"
             ]
+          },
+          "problemSchemas": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "painDetails": {
+                "const": 1
+              },
+              "narrative": {
+                "const": 1
+              },
+              "stiffnessDetails": {
+                "const": 1
+              },
+              "clinicalDetails": {
+                "const": 1
+              },
+              "locationDetails": {
+                "const": 1
+              }
+            },
+            "required": [
+              "painDetails"
+            ]
+          },
+          "documentSchemas": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "videoAnalysis": {
+                "const": 1
+              }
+            },
+            "required": []
+          },
+          "patientHistorySchema": {
+            "const": 1
+          },
+          "programItemSchemas": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "details": {
+                "const": 1
+              }
+            },
+            "required": []
+          },
+          "sessionResultSchemas": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "details": {
+                "const": 1
+              },
+              "setDetails": {
+                "const": 1
+              }
+            },
+            "required": []
           }
         },
         "required": []
@@ -12474,6 +13098,5134 @@
             }
           }
         }
+      },
+      "ProblemPainDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "General pain details on one PROBLEM, separate from contextual NRS readings. Every field except schemaVersion is optional; missing fields are omitted, never null. Opening the form does not infer presence, source or date. Retained conditional text is not the current response when the related selection no longer applies. UNKNOWN relief is exclusive. No intensity, anatomical location, observation link or daily-evaluation requirement is introduced.",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "collectionState": {
+            "type": "string",
+            "enum": [
+              "NOT_COLLECTED",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Explicit clinical collection day. Real calendar date; no automatic current date or technical timestamp."
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Pain onset; retained when onsetRecall becomes UNKNOWN. Separate from PROBLEM.onset."
+          },
+          "quality": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "STABBING",
+                "DULL",
+                "BURNING",
+                "OTHER"
+              ]
+            }
+          },
+          "qualityOther": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "aggravating": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ACTIVITY",
+                "REST",
+                "POSITION",
+                "OTHER"
+              ]
+            }
+          },
+          "aggravatingOther": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "relief": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "REST",
+                "POSITION",
+                "MOVEMENT",
+                "OTHER",
+                "UNKNOWN"
+              ]
+            },
+            "description": "UNKNOWN cannot coexist with another choice."
+          },
+          "reliefOther": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "INTERMITTENT",
+              "CONTINUOUS",
+              "UNKNOWN"
+            ]
+          },
+          "episodeDuration": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "radiation": {
+            "type": "string",
+            "enum": [
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "radiationDescription": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Retained when radiation becomes NO or UNKNOWN; not presented as the current distribution."
+          },
+          "behavior": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trauma": {
+            "type": "string",
+            "enum": [
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        }
+      },
+      "ProblemNarrativeV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "Optional opening narrative on one PROBLEM. Patient story remains in PROBLEM.description and onset/duration remains in PROBLEM.onset. Every field except schemaVersion is optional; missing fields are omitted, never null. Existing empty strings can be retained; clearing both answers on an extended record retains schemaVersion. No source, clinical date, trauma, presence or clinical goal is inferred. No GOAL or Observation is created or modified.",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Activity in which the problem is noticed, in the patient's words."
+          },
+          "patientGoal": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Meaningful activity the patient would like to resume. Distinct from a structured clinical GOAL, target or program."
+          }
+        }
+      },
+      "ProblemStiffnessDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion"
+        ],
+        "not": {
+          "required": [
+            "intensity",
+            "intensityReason"
+          ]
+        },
+        "description": "Complete reported stiffness collection on one PROBLEM. All fields except schemaVersion are optional; missing fields are omitted, never null. No implicit state, source, date, unit, duration or intensity. collectionState and perceived intensity remain independent answers. Intensity and UNKNOWN reason are exclusive. Duration, unit and conditional text are retained even when inactive; CONTINUOUS frequency, ALWAYS timing or UNKNOWN duration state prevent presenting the retained duration as current. ONGOING means elapsed time. Changing units never converts the stored number. No quantitative observation or generic stiffness finding is created or modified.",
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "collectionState": {
+            "type": "string",
+            "enum": [
+              "NOT_COLLECTED",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Explicit real calendar day; no technical timestamp or current-date default."
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "Optional perceived intensity, distinct from ROM or a validated quantitative protocol; does not infer presence."
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN"
+            ]
+          },
+          "duration": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Reported duration; zero and decimals are valid. A duration without unit remains incomplete. Retained when continuous, always present or unknown."
+          },
+          "durationUnit": {
+            "type": "string",
+            "enum": [
+              "MINUTES",
+              "HOURS"
+            ]
+          },
+          "durationState": {
+            "type": "string",
+            "enum": [
+              "ENDED",
+              "ONGOING",
+              "UNKNOWN"
+            ]
+          },
+          "timing": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "MORNING",
+                "AFTER_REST",
+                "AFTER_ACTIVITY",
+                "ALWAYS",
+                "OTHER"
+              ]
+            },
+            "description": "Multiple moments; ALWAYS may coexist with other choices."
+          },
+          "timingOther": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Retained when OTHER is no longer selected; not the current response."
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "INTERMITTENT",
+              "CONTINUOUS",
+              "UNKNOWN"
+            ]
+          },
+          "movement": {
+            "type": "string",
+            "enum": [
+              "REDUCES",
+              "SAME",
+              "INCREASES",
+              "UNKNOWN"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "KNOWN",
+              "WITH_PAIN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 240,
+            "description": "Independent stiffness onset. WITH_PAIN does not copy pain onset automatically; UNKNOWN retains the previous text without treating it as the current answer."
+          },
+          "onsetPrecision": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "limitedMovements": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "impact": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        }
+      },
+      "AssessmentAnswers_swelling": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "WITH_PAIN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "onsetPrecision": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "onsetRelation": {
+            "type": "string",
+            "enum": [
+              "",
+              "BEFORE",
+              "TOGETHER",
+              "AFTER",
+              "UNKNOWN"
+            ]
+          },
+          "timing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "AFTER_ACTIVITY",
+                "EVENING",
+                "MORNING",
+                "ALWAYS",
+                "OTHER",
+                "AFTER_REST"
+              ]
+            },
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "timingOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "relief": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "REST",
+                "ELEVATION",
+                "OTHER",
+                "UNKNOWN",
+                "POSITION",
+                "MOVEMENT"
+              ]
+            },
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "reliefOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "benefit": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "",
+              "INTERMITTENT",
+              "CONTINUOUS",
+              "UNKNOWN"
+            ]
+          },
+          "durationState": {
+            "type": "string",
+            "enum": [
+              "",
+              "ENDED",
+              "ONGOING",
+              "UNKNOWN",
+              "KNOWN",
+              "VARIABLE"
+            ]
+          },
+          "durationValue": {
+            "type": "number",
+            "minimum": 0
+          },
+          "durationUnit": {
+            "type": "string",
+            "enum": [
+              "",
+              "MIN",
+              "H"
+            ]
+          },
+          "context": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "impact": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associatedSymptoms": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "extent": {
+            "type": "string",
+            "enum": [
+              "",
+              "MILD",
+              "MODERATE",
+              "MARKED",
+              "VARIABLE",
+              "UNKNOWN"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_swellingReported": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_swellingObserved": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_swellingPalpated": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_swellingMeasured": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "right": {
+            "type": "number",
+            "minimum": 0
+          },
+          "left": {
+            "type": "number",
+            "minimum": 0
+          },
+          "landmark": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "",
+              "SUPINE",
+              "PRONE",
+              "SITTING",
+              "STANDING",
+              "SIDE",
+              "OTHER"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_paresthesia": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "",
+              "INTERMITTENT",
+              "CONTINUOUS",
+              "UNKNOWN"
+            ]
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sensation": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "TINGLING",
+                "PINS",
+                "ELECTRIC",
+                "OTHER"
+              ]
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "sensationOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "durationState": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "VARIABLE",
+              "UNKNOWN"
+            ]
+          },
+          "durationValue": {
+            "type": "number",
+            "minimum": 0
+          },
+          "durationUnit": {
+            "type": "string",
+            "enum": [
+              "",
+              "MIN",
+              "H"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "WITH_PAIN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "triggers": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "relief": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "reducedSensitivity": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "distribution": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associated": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "impact": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_givingWay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "episodesReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "phenomenon": {
+            "type": "string",
+            "enum": [
+              "",
+              "GIVING_WAY",
+              "INSECURITY",
+              "BALANCE_LOSS",
+              "OTHER"
+            ]
+          },
+          "phenomenonOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "gestures": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "WALKING",
+                "STAIRS",
+                "TURNING",
+                "LANDING",
+                "OTHER"
+              ]
+            },
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "gestureOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "falls": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "nearFalls": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "lastEpisode": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associatedPain": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "recovery": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "avoidedActivities": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_lockingBlock": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "",
+              "NOW",
+              "H24",
+              "D7",
+              "OTHER"
+            ]
+          },
+          "periodText": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "episodesReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "STUCK",
+              "PAIN",
+              "UNKNOWN",
+              "OTHER"
+            ]
+          },
+          "reasonOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "movement": {
+            "type": "string",
+            "enum": [
+              "",
+              "BEND",
+              "STRAIGHTEN",
+              "BOTH",
+              "OTHER"
+            ]
+          },
+          "movementOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "durationState": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "VARIABLE",
+              "UNKNOWN"
+            ]
+          },
+          "durationValue": {
+            "type": "number",
+            "minimum": 0
+          },
+          "durationUnit": {
+            "type": "string",
+            "enum": [
+              "",
+              "SEC",
+              "MIN"
+            ]
+          },
+          "ongoing": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "WITH_PAIN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "circumstances": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "resolution": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_lockingClick": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "",
+              "NOW",
+              "H24",
+              "D7",
+              "OTHER"
+            ]
+          },
+          "periodText": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "episodesReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "episodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "",
+              "OCCASIONAL",
+              "EVERY",
+              "UNKNOWN"
+            ]
+          },
+          "countActivity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "perception": {
+            "type": "string",
+            "enum": [
+              "",
+              "AUDIBLE",
+              "FELT",
+              "BOTH",
+              "UNKNOWN"
+            ]
+          },
+          "movements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "BEND",
+                "STRAIGHTEN",
+                "OTHER"
+              ]
+            },
+            "maxItems": 3,
+            "uniqueItems": true
+          },
+          "movementOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associatedPain": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "interrupts": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "WITH_PAIN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "repeatability": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associated": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_weakness": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "onsetMode": {
+            "type": "string",
+            "enum": [
+              "",
+              "SUDDEN",
+              "GRADUAL",
+              "UNKNOWN"
+            ]
+          },
+          "timing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "IMMEDIATE",
+                "REPETITIONS",
+                "EFFORT",
+                "OTHER"
+              ]
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "timingOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "recoveryResponse": {
+            "type": "string",
+            "enum": [
+              "",
+              "FULL",
+              "PARTIAL",
+              "NONE",
+              "UNKNOWN"
+            ]
+          },
+          "associatedPain": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "sensitivity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associated": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "impact": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_fatigue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "intensity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "intensityReason": {
+            "type": "string",
+            "enum": [
+              "",
+              "UNKNOWN"
+            ]
+          },
+          "activity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "onsetRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "onset": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "trend": {
+            "type": "string",
+            "enum": [
+              "",
+              "IMPROVING",
+              "STABLE",
+              "WORSENING",
+              "VARIABLE"
+            ]
+          },
+          "onsetMode": {
+            "type": "string",
+            "enum": [
+              "",
+              "SUDDEN",
+              "GRADUAL",
+              "UNKNOWN"
+            ]
+          },
+          "timing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "REST",
+                "DURING",
+                "AFTER",
+                "OTHER"
+              ]
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          },
+          "timingOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "recoveryResponse": {
+            "type": "string",
+            "enum": [
+              "",
+              "FULL",
+              "PARTIAL",
+              "NONE",
+              "UNKNOWN"
+            ]
+          },
+          "recoveryState": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "VARIABLE",
+              "UNKNOWN"
+            ]
+          },
+          "recoveryValue": {
+            "type": "number",
+            "minimum": 0
+          },
+          "recoveryUnit": {
+            "type": "string",
+            "enum": [
+              "",
+              "MIN",
+              "H"
+            ]
+          },
+          "sleep": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "associated": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "impact": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_scar": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "surface": {
+            "type": "string",
+            "enum": [
+              "",
+              "CLOSED",
+              "INCOMPLETE",
+              "NOT_EVALUATED"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "",
+              "SIMILAR",
+              "REDDER",
+              "DARKER",
+              "LIGHTER"
+            ]
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "",
+              "FLAT",
+              "RAISED",
+              "DEPRESSED"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "originRecall": {
+            "type": "string",
+            "enum": [
+              "",
+              "KNOWN",
+              "UNKNOWN"
+            ]
+          },
+          "originPeriod": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "evolution": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "legacyObservationRelation": {
+            "type": "string",
+            "enum": [
+              "",
+              "SAME",
+              "DIFFERENT",
+              "UNCERTAIN"
+            ]
+          },
+          "painLink": {
+            "type": "string",
+            "enum": [
+              "",
+              "LINKED",
+              "NOT_LINKED",
+              "UNCERTAIN"
+            ]
+          },
+          "swellingLink": {
+            "type": "string",
+            "enum": [
+              "",
+              "LINKED",
+              "NOT_LINKED",
+              "UNCERTAIN"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_scarDimensions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "length": {
+            "type": "number",
+            "minimum": 0
+          },
+          "width": {
+            "type": "number",
+            "minimum": 0
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "",
+              "MM",
+              "CM"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_scarPalpation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mobility": {
+            "type": "string",
+            "enum": [
+              "",
+              "MOBILE",
+              "REDUCED",
+              "NOT_EVALUATED"
+            ]
+          },
+          "response": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "PAIN",
+              "OTHER",
+              "NOT_EVALUATED"
+            ]
+          },
+          "responseOther": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "sensitivity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_historyEpisodes": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "periodRecall": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "KNOWN",
+                    "UNKNOWN"
+                  ]
+                },
+                "period": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "title",
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_observationSkin": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "distribution": {
+            "type": "string",
+            "enum": [
+              "",
+              "LOCALIZED",
+              "DIFFUSE",
+              "OTHER"
+            ]
+          },
+          "comparison": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "",
+              "SIMILAR",
+              "REDDER",
+              "LIGHTER",
+              "DARKER",
+              "OTHER"
+            ]
+          },
+          "surface": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_observationPosture": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "PRESENT",
+              "ABSENT",
+              "UNCERTAIN",
+              "NOT_COLLECTED"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "distribution": {
+            "type": "string",
+            "enum": [
+              "",
+              "LOCALIZED",
+              "DIFFUSE",
+              "OTHER"
+            ]
+          },
+          "comparison": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "support": {
+            "type": "string",
+            "enum": [
+              "",
+              "SYMMETRIC",
+              "ASYMMETRIC",
+              "NOT_EVALUATED"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_palpation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "structure": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "annotationId": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "",
+              "TENDERNESS",
+              "TEMPERATURE",
+              "CONSISTENCY",
+              "MOBILITY",
+              "OTHER"
+            ]
+          },
+          "response": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "PAIN",
+              "OTHER",
+              "UNCERTAIN"
+            ]
+          },
+          "usualSymptom": {
+            "type": "string",
+            "enum": [
+              "",
+              "YES",
+              "NO",
+              "UNKNOWN"
+            ]
+          },
+          "pain": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "finding": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "conditions": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_rom": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "movement": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "ACTIVE",
+              "PASSIVE"
+            ]
+          },
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "RIGHT",
+                    "LEFT"
+                  ]
+                },
+                "value": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360
+                },
+                "pain": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                },
+                "quality": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "VALID",
+                    "COMPENSATED",
+                    "INTERRUPTED",
+                    "NOT_EVALUATED"
+                  ]
+                },
+                "position": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "SUPINE",
+                    "PRONE",
+                    "SITTING",
+                    "STANDING",
+                    "SIDE",
+                    "OTHER"
+                  ]
+                },
+                "stabilization": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "MANUAL",
+                    "IMPORT",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "sourceName": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "method": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "painMoment": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "START",
+                    "DURING",
+                    "END",
+                    "NOT_EVALUATED"
+                  ]
+                },
+                "painAngle": {
+                  "type": "number",
+                  "minimum": -360,
+                  "maximum": 360
+                },
+                "compensation": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PRESENT",
+                    "ABSENT",
+                    "NOT_EVALUATED"
+                  ]
+                },
+                "compensationNote": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_strength": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "muscleGroup": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "measurementMethod": {
+            "type": "string",
+            "enum": [
+              "",
+              "DYNAMOMETER_N",
+              "DYNAMOMETER_KGF",
+              "MANUAL"
+            ]
+          },
+          "referenceSide": {
+            "type": "string",
+            "enum": [
+              "",
+              "RIGHT",
+              "LEFT"
+            ]
+          },
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "RIGHT",
+                    "LEFT"
+                  ]
+                },
+                "value": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "pain": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                },
+                "quality": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "VALID",
+                    "COMPENSATED",
+                    "INTERRUPTED",
+                    "NOT_EVALUATED"
+                  ]
+                },
+                "position": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "SUPINE",
+                    "PRONE",
+                    "SITTING",
+                    "STANDING",
+                    "SIDE",
+                    "OTHER"
+                  ]
+                },
+                "stabilization": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "MANUAL",
+                    "IMPORT",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "sourceName": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "method": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "contraction": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "ISOMETRIC",
+                    "CONCENTRIC",
+                    "ECCENTRIC",
+                    "OTHER"
+                  ]
+                },
+                "acquisitionDuration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_balance": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "RIGHT",
+                    "LEFT"
+                  ]
+                },
+                "eyes": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "OPEN",
+                    "CLOSED"
+                  ]
+                },
+                "surface": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "STABLE",
+                    "UNSTABLE",
+                    "OTHER"
+                  ]
+                },
+                "duration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "footContacts": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "support": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "EXTERNAL"
+                  ]
+                },
+                "assistance": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "SUPERVISION",
+                    "PHYSICAL"
+                  ]
+                },
+                "beforeHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "beforeSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "beforeEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "duringSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "duringEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "afterSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "afterEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "recoverySaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "recoveryEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoverySymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recovery": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "linkedRecordId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_walk": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "course": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "aid": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "distance": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "assistance": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "SUPERVISION",
+                    "PHYSICAL"
+                  ]
+                },
+                "pauses": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stopReason": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "COMPLETED",
+                    "PAIN",
+                    "FATIGUE",
+                    "OTHER"
+                  ]
+                },
+                "beforeHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "beforeSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "beforeEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "duringSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "duringEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "afterSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "afterEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "recoverySaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "recoveryEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoverySymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recovery": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "linkedRecordId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_step": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "course": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "aid": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "direction": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "DESCENT",
+                    "ASCENT",
+                    "BOTH",
+                    "OTHER"
+                  ]
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "RIGHT",
+                    "LEFT"
+                  ]
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "repetitions": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "execution": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "COMPLETED",
+                    "PARTIAL",
+                    "NOT_POSSIBLE"
+                  ]
+                },
+                "pain": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10
+                },
+                "usualSymptom": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "YES",
+                    "NO",
+                    "UNKNOWN"
+                  ]
+                },
+                "phase": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "segment": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "control": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "support": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "EXTERNAL"
+                  ]
+                },
+                "assistance": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "SUPERVISION",
+                    "PHYSICAL"
+                  ]
+                },
+                "pauses": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stopReason": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "COMPLETED",
+                    "PAIN",
+                    "FATIGUE",
+                    "OTHER"
+                  ]
+                },
+                "beforeHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "beforeSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "beforeEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "duringSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "duringEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "afterSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "afterEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "recoverySaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "recoveryEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoverySymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recovery": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "linkedRecordId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_functionOther": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "course": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "aid": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duration": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "distance": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "assistance": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "NONE",
+                    "SUPERVISION",
+                    "PHYSICAL"
+                  ]
+                },
+                "pauses": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stopReason": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "COMPLETED",
+                    "PAIN",
+                    "FATIGUE",
+                    "OTHER"
+                  ]
+                },
+                "beforeHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "beforeSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "beforeEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "beforeSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "duringSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "duringEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "duringSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "afterSaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "afterEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "afterSymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryHeartRate": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "recoverySaturation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "recoveryEffortScale": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoveryEffort": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recoverySymptoms": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "protocol": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "recovery": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "linkedRecordId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_clinicalTest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "",
+              "RIGHT",
+              "LEFT",
+              "BILATERAL",
+              "GENERAL"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "",
+              "POSITIVE",
+              "NEGATIVE",
+              "INCONCLUSIVE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "response": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "conditions": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_questionnaireOriginal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "difficulty": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "change": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_externalQuestionnaire": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "originalSource": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "documentId": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "completion": {
+            "type": "string",
+            "enum": [
+              "",
+              "COMPLETE",
+              "PARTIAL",
+              "UNKNOWN"
+            ]
+          },
+          "completedModules": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "missingModules": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "reportedTotal": {
+            "type": "number",
+            "minimum": -1000000000,
+            "maximum": 1000000000
+          },
+          "scoreUnit": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "reportedInterpretation": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentAnswers_historyCategory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE_REPORTED",
+              "UNKNOWN",
+              "TO_VERIFY",
+              "NOT_COLLECTED",
+              "RECORDED"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "periodRecall": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "KNOWN",
+                    "UNKNOWN"
+                  ]
+                },
+                "period": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "PATIENT",
+                    "CAREGIVER",
+                    "PROFESSIONAL",
+                    "DOCUMENT"
+                  ]
+                },
+                "reviewedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "const": ""
+                    }
+                  ]
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "notes": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "title",
+                "id"
+              ]
+            },
+            "maxItems": 200
+          }
+        },
+        "required": []
+      },
+      "ClinicalDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "sections": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "swelling": {
+                "$ref": "#/components/schemas/AssessmentAnswers_swelling"
+              },
+              "swellingReported": {
+                "$ref": "#/components/schemas/AssessmentAnswers_swellingReported"
+              },
+              "swellingObserved": {
+                "$ref": "#/components/schemas/AssessmentAnswers_swellingObserved"
+              },
+              "swellingPalpated": {
+                "$ref": "#/components/schemas/AssessmentAnswers_swellingPalpated"
+              },
+              "swellingMeasured": {
+                "$ref": "#/components/schemas/AssessmentAnswers_swellingMeasured"
+              },
+              "paresthesia": {
+                "$ref": "#/components/schemas/AssessmentAnswers_paresthesia"
+              },
+              "givingWay": {
+                "$ref": "#/components/schemas/AssessmentAnswers_givingWay"
+              },
+              "lockingBlock": {
+                "$ref": "#/components/schemas/AssessmentAnswers_lockingBlock"
+              },
+              "lockingClick": {
+                "$ref": "#/components/schemas/AssessmentAnswers_lockingClick"
+              },
+              "weakness": {
+                "$ref": "#/components/schemas/AssessmentAnswers_weakness"
+              },
+              "fatigue": {
+                "$ref": "#/components/schemas/AssessmentAnswers_fatigue"
+              },
+              "scar": {
+                "$ref": "#/components/schemas/AssessmentAnswers_scar"
+              },
+              "scarDimensions": {
+                "$ref": "#/components/schemas/AssessmentAnswers_scarDimensions"
+              },
+              "scarPalpation": {
+                "$ref": "#/components/schemas/AssessmentAnswers_scarPalpation"
+              },
+              "historyEpisodes": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyEpisodes"
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "sections"
+        ]
+      },
+      "AssessmentV1": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "evaluationContext"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_evaluationContext"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "observationSkin"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_observationSkin"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "observationPosture"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_observationPosture"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "palpation"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_palpation"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "rom"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_rom"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "strength"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_strength"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "balance"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_balance"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "walk"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_walk"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "step"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_step"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "functionOther"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_functionOther"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "clinicalTest"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_clinicalTest"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "questionnaireOriginal"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_questionnaireOriginal"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "externalQuestionnaire"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_externalQuestionnaire"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "kind": {
+                "const": "questionnaireStructured"
+              },
+              "answers": {
+                "$ref": "#/components/schemas/AssessmentAnswers_questionnaireStructured"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "kind",
+              "answers"
+            ]
+          }
+        ]
+      },
+      "PatientHistoryData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "categories": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "conditions": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "surgery": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "admissions": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "trauma": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "medications": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "allergies": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "family": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "life": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              },
+              "safety": {
+                "$ref": "#/components/schemas/AssessmentAnswers_historyCategory"
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "categories"
+        ]
+      },
+      "PatientHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "patientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedByUserId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PatientHistoryData"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "canEdit": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "canEdit"
+            ]
+          }
+        },
+        "required": [
+          "patientId",
+          "version",
+          "data",
+          "capabilities"
+        ]
+      },
+      "SurfaceAnchorV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "meshId": {
+            "const": "rehablo-mesh-75041-150000-b6d870d0"
+          },
+          "atlasVersion": {
+            "const": "rehablo-body-regions-v1"
+          },
+          "faceIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 149999
+          },
+          "barycentric": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "meshId",
+          "atlasVersion",
+          "faceIndex",
+          "barycentric"
+        ]
+      },
+      "SurfaceMarkV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kind": {
+            "enum": [
+              "point",
+              "area"
+            ]
+          },
+          "anchors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SurfaceAnchorV1"
+            },
+            "maxItems": 2048,
+            "minItems": 1
+          },
+          "faceIndices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 149999
+            },
+            "maxItems": 150000,
+            "uniqueItems": true
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "anchors"
+        ]
+      },
+      "LocationDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "locations": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "problem": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "pain": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "stiffness": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "swelling": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "paresthesia": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "givingWay": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "locking": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "weakness": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "fatigue": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              },
+              "scar": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "regionId": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "atlasVersion": {
+                    "const": "rehablo-body-regions-v1"
+                  },
+                  "regionAnchor": {
+                    "$ref": "#/components/schemas/SurfaceAnchorV1"
+                  },
+                  "marks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/SurfaceMarkV1"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": []
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "locations"
+        ],
+        "description": "Independent confirmed locations. Region and atlas are paired; point has one anchor, area at least three. Barycentric sum is 1. Collection limits: 8192 anchors and 200000 distinct-per-mark triangle entries. Location never implies a symptom state."
+      },
+      "TemplateFieldDefinition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
+            "maxLength": 120
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "type": {
+            "enum": [
+              "text",
+              "number",
+              "single",
+              "multi",
+              "date"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              },
+              "required": [
+                "value",
+                "label"
+              ]
+            },
+            "maxItems": 100
+          },
+          "depth": {
+            "enum": [
+              "PRIMARY",
+              "DETAIL"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "type"
+        ]
+      },
+      "TemplateResponseV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "templateItemCode": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "answers": {
+            "type": "object",
+            "maxProperties": 100,
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "maxItems": 100,
+                  "uniqueItems": true
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "templateItemCode",
+          "answers"
+        ],
+        "description": "Answer keys/types/options/bounds are validated against the immutable evaluation.configurationSnapshot. Required fields describe completeness; partially collected drafts remain valid."
+      },
+      "ComparisonV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "observationIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "referenceObservationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assessmentTrials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentTrialReference"
+            },
+            "maxItems": 100
+          },
+          "referenceAssessmentTrial": {
+            "$ref": "#/components/schemas/AssessmentTrialReference"
+          },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "maxItems": 100,
+            "readOnly": true
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "Select 1–100 combined observationIds and assessmentTrials; absent observationIds means []. Trial identity is findingId + trialId + value. References must be selected and only one reference type is accepted. Server snapshots require the same patient, care path and authorized source evaluation; clinical sources cannot be exposed by an operational comparison. Omit snapshots on requests. Snapshots retain source identity/version, sourceVisibility, rowId, sourceKind, value/unit/side/date/provenance and comparison conditions. Missing or incomplete rows remain UNAVAILABLE/INVALID with a reason; changed sources retain frozen values but become INVALID. Only matching complete comparisonKey values may be compared. Manual strength score/5 permits descriptive difference, never a percentage. No implicit Observation, conversion or clinical interpretation is generated; zero denominator never produces a percentage."
+      },
+      "VideoAnnotationV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "atSeconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "kind": {
+            "enum": [
+              "ANGLE",
+              "POINT",
+              "LINE"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "x",
+                "y"
+              ]
+            },
+            "maxItems": 3,
+            "minItems": 1
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "frameWidth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "frameHeight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          }
+        },
+        "required": [
+          "id",
+          "atSeconds",
+          "kind",
+          "points"
+        ],
+        "description": "ANGLE/POINT/LINE require respectively 3/1/2 normalized original-frame points. Width and height must be supplied together. No derived clinical angle is stored."
+      },
+      "VideoAnalysisV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "annotations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoAnnotationV1"
+            },
+            "maxItems": 300
+          },
+          "comparison": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "documentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "syncOffsetSeconds": {
+                "type": "number",
+                "minimum": -86400,
+                "maximum": 86400
+              },
+              "currentSeconds": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "comparisonSeconds": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 86400
+              },
+              "annotations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VideoAnnotationV1"
+                },
+                "maxItems": 300
+              }
+            },
+            "required": [
+              "documentId",
+              "syncOffsetSeconds"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "conditions": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "observedOn": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "Comparison original must be another authorized VIDEO document in the same path. Offset = comparisonSeconds - currentSeconds when explicit alignment frames are provided."
+      },
+      "ProgramItemDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "problemId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "goalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "blockType": {
+            "enum": [
+              "CIRCUIT",
+              "SUPERSET"
+            ]
+          },
+          "rounds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "dose": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "exercise": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "tempo": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "range": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "assistance": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "intensity": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "equipment": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": []
+          },
+          "manual": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "method": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "position": {
+                "type": "string",
+                "maxLength": 4000
+              },
+              "mode": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": []
+          },
+          "instrumental": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "mode": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "level": {
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "applicator": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "phases": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "durationMinutes": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "setting": {
+                      "type": "string",
+                      "maxLength": 4000
+                    }
+                  },
+                  "required": []
+                },
+                "maxItems": 100
+              }
+            },
+            "required": []
+          },
+          "education": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "materials": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ],
+        "description": "Typed category details; inactive subgroups are retained when the item category changes and only the active category describes the intervention. Active PT categories still exclude manual and instrumental therapy. Every retained subgroup is validated. Linked problem/goal must belong to the same path. No doses or results are inferred."
+      },
+      "SessionResultDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "actual": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "delivery": {
+            "enum": [
+              "DELIVERED",
+              "NOT_DELIVERED"
+            ]
+          },
+          "understanding": {
+            "enum": [
+              "UNDERSTOOD",
+              "PARTIAL",
+              "NOT_CHECKED"
+            ]
+          },
+          "minutes": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ]
+      },
+      "SessionSetDetailsV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "loadUnit": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "loadMode": {
+            "enum": [
+              "TOTAL",
+              "PER_SIDE",
+              "PER_DUMBBELL",
+              "MACHINE",
+              "DESCRIPTION"
+            ]
+          },
+          "pain": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "effort": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "schemaVersion"
+        ]
+      },
+      "AssessmentAnswers_evaluationContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "MUSCULOSKELETAL",
+                "NEUROLOGICAL",
+                "RESPIRATORY",
+                "PELVIC",
+                "VESTIBULAR",
+                "GENERAL"
+              ]
+            },
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "SYMPTOM",
+              "TRAUMA",
+              "SURGERY",
+              "FUNCTIONAL",
+              "PREVENTION",
+              "DIZZINESS",
+              "FALLS",
+              "FOLLOWUP",
+              "BREATHLESSNESS",
+              "RECOVERY"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "AssessmentTrialReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "trialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "field": {
+            "const": "value"
+          }
+        },
+        "required": [
+          "findingId",
+          "trialId"
+        ]
+      },
+      "AssessmentAnswers_questionnaireStructured": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "q1Answer": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "MILD",
+              "MODERATE",
+              "HIGH",
+              "UNABLE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "q1Note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "q2Answer": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "MILD",
+              "MODERATE",
+              "HIGH",
+              "UNABLE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "q2Note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "q3Answer": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "MILD",
+              "MODERATE",
+              "HIGH",
+              "UNABLE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "q3Note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "q4Answer": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "MILD",
+              "MODERATE",
+              "HIGH",
+              "UNABLE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "q4Note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "chosenActivity": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "q5Answer": {
+            "type": "string",
+            "enum": [
+              "",
+              "NONE",
+              "MILD",
+              "MODERATE",
+              "HIGH",
+              "UNABLE",
+              "NOT_PERFORMED"
+            ]
+          },
+          "q5Note": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "respondent": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "OTHER"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "SELF",
+              "INTERVIEW",
+              "ASSISTED",
+              "DOCUMENT"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "PATIENT",
+              "CAREGIVER",
+              "PROFESSIONAL",
+              "DOCUMENT"
+            ]
+          },
+          "reviewedOn": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": []
+      },
+      "ReassessmentSourceV1": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "sourceField",
+          "conditionsConfirmed",
+          "sourceVersion"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "const": 1
+          },
+          "sourceTrialId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sourceField": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "conditionsConfirmed": {
+            "type": "boolean"
+          },
+          "sourceVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Expected version of the parent finding. A changed source rejects the save with VERSION_CONFLICT."
+          }
+        },
+        "description": "Source finding is request parentId, in the same path and a different evaluation. Scalar fields are intensity/collectionState; structured trials require an existing sourceTrialId and numeric catalog field. Source identity is immutable. False confirmation retains the collection but excludes comparison. A replay rechecks current access and returns the saved row even if the origin version changed later. Source version/trial/field are immutable on update; current notes/results can still be corrected while live comparisons exclude changed origins."
       }
     }
   }

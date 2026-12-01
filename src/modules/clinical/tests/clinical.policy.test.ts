@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateRecordData,validateTemplate,expectedVersion,mayReadRecord,assertPathTransition,comparableKey,supportsPainFinding,painMeasurementComplete,painObservationContext} from '../services/clinical.policy.js';
+import {validateRecordData,validateTemplate,expectedVersion,mayReadRecord,assertPathTransition,comparableKey,supportsPainFinding,painMeasurementComplete,painObservationContext,supportsProblemPainDetails,assertProblemPainDetailsUpdate,supportsProblemNarrative,assertProblemNarrativeUpdate,supportsProblemStiffnessDetails,assertProblemStiffnessDetailsUpdate} from '../services/clinical.policy.js';
 const id='11111111-1111-4111-8111-111111111111';
 test('missing severity remains absent while explicit zero remains a measurement',()=>{
  const data={code:'pain',source:'PATIENT',collectionState:'PRESENT'};
@@ -202,4 +202,173 @@ test('pain comparisons separate every descriptor dimension and leave ordinary ke
  for(const change of [{problemId:null},{location:null}]){const noContext={...base,metadata:{...base.metadata,painContext:{...painContext,...change}}};assert.notEqual(comparableKey(noContext),comparableKey({...noContext,id:'b'}));}
  const legacy={metricCode:'force',unit:'N',side:'LEFT',provenance:'MANUAL',aggregation:'SINGLE',metadata:{protocol:'p',protocolVersion:'1',source:'PATIENT',clinicalSide:'LEFT'}};
  assert.equal(comparableKey(legacy),JSON.stringify(['force','N','LEFT','p','1',null,null,'SINGLE','MANUAL',null,'PATIENT','LEFT']));
+});
+
+const problemDetails=(painDetails:any={schemaVersion:1},extra:any={})=>({description:'Racconto del problema',onset:'Esordio generale distinto',domains:['SYMPTOMS'],priority:0,painDetails,...extra});
+test('problem pain details are optional and partial without inferred state, source, clinical date or severity',()=>{
+ const saved=validateRecordData('PROBLEM',problemDetails());
+ for(const field of ['collectionState','source','reviewedOn','onsetRecall','onset','quality','trauma'])assert.equal(saved.painDetails[field],undefined);
+ assert.deepEqual(JSON.parse(JSON.stringify(saved.painDetails)),{schemaVersion:1});assert.equal(saved.onset,'Esordio generale distinto');assert.equal(saved.priority,0);
+ assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,notes:'Da approfondire'})).painDetails.notes,'Da approfondire');
+ assert.deepEqual(validateRecordData('PROBLEM',{description:'Ordinario'}).painDetails,undefined);
+});
+test('pain detail arrays retain explicit multiple choices and reject duplicates, unknown options and conflicting unknown relief',()=>{
+ const valid={schemaVersion:1,quality:['STABBING','BURNING'],aggravating:['ACTIVITY','POSITION'],relief:['REST','MOVEMENT']};
+ assert.deepEqual(JSON.parse(JSON.stringify(validateRecordData('PROBLEM',problemDetails(valid)).painDetails)),valid);
+ for(const details of [{quality:['STABBING','STABBING']},{quality:'DULL'},{quality:['future']},{aggravating:['REST','REST']},{relief:['UNKNOWN','REST']},{relief:[null]},{quality:['STABBING','DULL','BURNING','OTHER','EXTRA']}])assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,...details})));
+ for(const field of ['quality','aggravating','relief'])assert.deepEqual(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:[]})).painDetails[field],[]);
+ assert.deepEqual(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,relief:['UNKNOWN']})).painDetails.relief,['UNKNOWN']);
+});
+test('pain details retain previous onset and conditional texts when current answers change',()=>{
+ const prior={schemaVersion:1,onsetRecall:'UNKNOWN',onset:'Circa due settimane fa',quality:[],qualityOther:'Precedente caratteristica',aggravating:[],aggravatingOther:'Precedente fattore',relief:['UNKNOWN'],reliefOther:'Precedente sollievo',radiation:'NO',radiationDescription:'Descrizione precedente'};
+ const result=validateRecordData('PROBLEM',problemDetails(prior));assert.deepEqual(JSON.parse(JSON.stringify(result.painDetails)),prior);
+ assert.equal(result.onset,'Esordio generale distinto');
+ assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,onsetRecall:'KNOWN'})).painDetails.onset,undefined);
+ assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,quality:['OTHER']})).painDetails.qualityOther,undefined);
+});
+test('pain details validate only real clinical days and do not accept technical timestamps',()=>{
+ for(const reviewedOn of ['2026-02-29','2026-11-31','2026-1-01','2026-12-01T10:00:00Z','',null])assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,reviewedOn})));
+ assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,reviewedOn:'2024-02-29'})).painDetails.reviewedOn,'2024-02-29');
+});
+test('pain details enforce bounded text and retain explicit empty strings',()=>{
+ for(const field of ['onset','qualityOther','aggravatingOther','reliefOther','episodeDuration']){
+  assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:'x'.repeat(240)})).painDetails[field].length,240);
+  assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:'x'.repeat(241)})));
+  assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:''})).painDetails[field],'');
+ }
+ for(const field of ['radiationDescription','behavior','notes']){
+  assert.equal(validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:'x'.repeat(4000)})).painDetails[field].length,4000);
+  assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:'x'.repeat(4001)})));
+ }
+});
+test('pain details reject unsupported states, schema fields, nulls and result injection',()=>{
+ for(const details of [{schemaVersion:2},{source:'DEVICE'},{collectionState:'NOT_ASSESSABLE'},{onsetRecall:'WITH_PAIN'},{trend:'UNKNOWN'},{frequency:'DAILY'},{radiation:'MAYBE'},{trauma:'NEGATIVE'},{location:{regionId:'front_neck'}},{intensity:0},{observationId:id},{evaluationId:id},{future:'retain'}])assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,...details})));
+ for(const field of ['schemaVersion','collectionState','source','reviewedOn','onsetRecall','onset','quality','qualityOther','aggravating','aggravatingOther','relief','reliefOther','trend','frequency','episodeDuration','radiation','radiationDescription','behavior','trauma','notes'])assert.throws(()=>validateRecordData('PROBLEM',problemDetails({schemaVersion:1,[field]:null})));
+ assert.throws(()=>validateRecordData('PROBLEM',problemDetails(null)));
+ assert.throws(()=>validateRecordData('FINDING',{code:'pain_nrs',source:'PATIENT',collectionState:'PRESENT',painDetails:{schemaVersion:1}}));
+});
+test('pain details protect the whole persisted format and permit extension of a legacy problem without conversion',()=>{
+ const legacy={description:'Racconto'};const known={...legacy,painDetails:{schemaVersion:1}};
+ assert.equal(supportsProblemPainDetails(legacy),true);assert.equal(supportsProblemPainDetails(known),true);
+ assert.doesNotThrow(()=>assertProblemPainDetailsUpdate(legacy,known));assert.doesNotThrow(()=>assertProblemPainDetailsUpdate(known,known));
+ assert.throws(()=>assertProblemPainDetailsUpdate(known,legacy),(e:any)=>e.code==='PAIN_DETAILS_SCHEMA_CHANGE');
+ for(const data of [{...known,painDetails:{schemaVersion:2}},{...known,painDetails:{schemaVersion:1,future:{value:1}}},{...known,painDetails:null},{...known,futureMetadata:'preserve'}]){
+  assert.equal(supportsProblemPainDetails(data),false);assert.throws(()=>assertProblemPainDetailsUpdate(data,known),(e:any)=>e.code==='UNSUPPORTED_PAIN_DETAILS_VERSION');
+ }
+});
+
+
+test('problem narrative is optional and partial without duplicating story or general onset',()=>{
+ const legacy={description:'Racconto',onset:'Da alcune settimane',domains:['SYMPTOMS'],priority:0};
+ assert.equal(validateRecordData('PROBLEM',legacy).narrative,undefined);
+ const partial=validateRecordData('PROBLEM',{...legacy,narrative:{schemaVersion:1}});
+ assert.deepEqual(JSON.parse(JSON.stringify(partial)),{...legacy,narrative:{schemaVersion:1}});
+ const complete={...legacy,narrative:{schemaVersion:1,activity:'Scendere le scale',patientGoal:'Tornare a camminare con mio figlio'},painDetails:{schemaVersion:1,onset:'Dolore da ieri',quality:[],notes:''}};
+ assert.deepEqual(JSON.parse(JSON.stringify(validateRecordData('PROBLEM',complete))),complete);
+ assert.equal(validateRecordData('PROBLEM',{onset:'Da ieri'}).narrative,undefined);
+});
+test('problem narrative validates bounded text while preserving explicit empty answers',()=>{
+ for(const [key,max] of [['activity',240],['patientGoal',4000]] as const){
+  assert.equal(validateRecordData('PROBLEM',{narrative:{schemaVersion:1,[key]:'x'.repeat(max)}}).narrative[key].length,max);
+  assert.throws(()=>validateRecordData('PROBLEM',{narrative:{schemaVersion:1,[key]:'x'.repeat(max+1)}}));
+  assert.equal(validateRecordData('PROBLEM',{narrative:{schemaVersion:1,[key]:''}}).narrative[key],'');
+  assert.equal(validateRecordData('PROBLEM',{narrative:{schemaVersion:1,[key]:'  Testo  '}}).narrative[key],'Testo');
+ }
+ assert.equal(validateRecordData('PROBLEM',{onset:'x'.repeat(200),narrative:{schemaVersion:1}}).onset.length,200);
+ assert.throws(()=>validateRecordData('PROBLEM',{onset:'x'.repeat(201),narrative:{schemaVersion:1}}));
+});
+test('problem narrative rejects unknown formats, nulls and metadata or measurement injection',()=>{
+ for(const narrative of [null,[],0,'text',{}, {schemaVersion:'1'},{schemaVersion:2},{schemaVersion:1,activity:null},{schemaVersion:1,patientGoal:null},{schemaVersion:1,activity:0},{schemaVersion:1,patientGoal:[]},{schemaVersion:1,since:'Ieri'},{schemaVersion:1,source:'PATIENT'},{schemaVersion:1,reviewedOn:'2026-12-01'},{schemaVersion:1,intensity:0},{schemaVersion:1,goalId:id},{schemaVersion:1,future:'Preservare'}])assert.throws(()=>validateRecordData('PROBLEM',{narrative}));
+ for(const kind of ['GOAL','FINDING'] as const)assert.throws(()=>validateRecordData(kind,{narrative:{schemaVersion:1}}));
+});
+test('narrative and pain details can each enrich a legacy problem but cannot strip either extension',()=>{
+ const legacy={description:'Racconto'},narrative={schemaVersion:1},painDetails={schemaVersion:1};
+ for(const previous of [legacy,{...legacy,narrative},{...legacy,painDetails}]){
+  assert.doesNotThrow(()=>assertProblemPainDetailsUpdate(previous,{...previous,narrative,painDetails}));
+  assert.doesNotThrow(()=>assertProblemNarrativeUpdate(previous,{...previous,narrative,painDetails}));
+ }
+ const both={...legacy,narrative,painDetails};
+ assert.equal(supportsProblemPainDetails(both),true);assert.equal(supportsProblemNarrative(both),true);
+ assert.throws(()=>assertProblemNarrativeUpdate(both,{...legacy,painDetails}),(e:any)=>e.code==='PROBLEM_NARRATIVE_SCHEMA_CHANGE');
+ assert.throws(()=>assertProblemPainDetailsUpdate(both,{...legacy,narrative}),(e:any)=>e.code==='PAIN_DETAILS_SCHEMA_CHANGE');
+});
+test('narrative guards validate the entire stored problem including any coexisting pain details',()=>{
+ for(const data of [{narrative:{schemaVersion:2}},{narrative:{schemaVersion:1,future:'Preservare'}},{narrative:null},{narrative:{schemaVersion:1,activity:null}},{narrative:{schemaVersion:1},futureMetadata:'Preservare'},{narrative:{schemaVersion:1},painDetails:{schemaVersion:2}},{narrative:{schemaVersion:1},painDetails:{schemaVersion:1},futureMetadata:'Preservare'}]){
+  assert.equal(supportsProblemNarrative(data),false);
+  assert.throws(()=>assertProblemNarrativeUpdate(data,{narrative:{schemaVersion:1}}),(e:any)=>e.code==='UNSUPPORTED_PROBLEM_NARRATIVE_VERSION');
+  if(data.painDetails!==undefined)assert.equal(supportsProblemPainDetails(data),false);
+ }
+ assert.equal(supportsProblemNarrative({description:'Legacy'}),true);
+});
+
+
+const stiffnessProblem=(stiffnessDetails:any={schemaVersion:1},extra:any={})=>({description:'Racconto',onset:'Esordio generale',domains:['SYMPTOMS'],priority:0,stiffnessDetails,...extra});
+test('stiffness details are partial and do not infer state, source, date, duration unit or other symptoms',()=>{
+ const partial=validateRecordData('PROBLEM',stiffnessProblem());
+ assert.deepEqual(JSON.parse(JSON.stringify(partial)),stiffnessProblem());
+ for(const field of ['collectionState','source','reviewedOn','intensity','duration','durationUnit','onset'])assert.equal(partial.stiffnessDetails[field],undefined);
+ assert.equal(partial.narrative,undefined);assert.equal(partial.painDetails,undefined);
+ assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,duration:1.5})).stiffnessDetails.durationUnit,undefined);
+ const full={schemaVersion:1,collectionState:'UNCERTAIN',source:'CAREGIVER',reviewedOn:'2024-02-29',intensity:0,duration:1.5,durationUnit:'HOURS',durationState:'ONGOING',timing:['MORNING','AFTER_REST','AFTER_ACTIVITY','ALWAYS','OTHER'],timingOther:'Al lavoro',frequency:'CONTINUOUS',movement:'REDUCES',onsetRecall:'WITH_PAIN',onset:'Da ieri',onsetPrecision:'Periodo approssimativo',trend:'VARIABLE',limitedMovements:'Piegare il ginocchio',impact:'Scale',notes:''};
+ assert.deepEqual(JSON.parse(JSON.stringify(validateRecordData('PROBLEM',stiffnessProblem(full)).stiffnessDetails)),full);
+});
+test('stiffness intensity is an integer 0-10 independent of state and alternative to unknown',()=>{
+ for(const collectionState of [undefined,'NOT_COLLECTED','PRESENT','ABSENT','UNCERTAIN']){
+  for(const intensity of [0,10])assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,collectionState,intensity})).stiffnessDetails.intensity,intensity);
+  assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,collectionState,intensityReason:'UNKNOWN'})).stiffnessDetails.intensity,undefined);
+ }
+ for(const intensity of [-1,11,0.5,'0',Infinity,NaN])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,intensity})));
+ for(const intensity of [0,5])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,intensity,intensityReason:'UNKNOWN'})));
+});
+test('stiffness duration retains zero and decimals and inactive values without unit defaults or conversion',()=>{
+ for(const duration of [0,0.25,1.5,120])assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,duration})).stiffnessDetails.duration,duration);
+ for(const duration of [-1,'0',Infinity,NaN])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,duration})));
+ for(const mode of [{frequency:'CONTINUOUS'},{timing:['ALWAYS','MORNING']},{durationState:'UNKNOWN'},{durationState:'ONGOING'},{durationState:'ENDED'}]){
+  const details={schemaVersion:1,duration:1.5,durationUnit:'HOURS',...mode};
+  assert.deepEqual(JSON.parse(JSON.stringify(validateRecordData('PROBLEM',stiffnessProblem(details)).stiffnessDetails)),details);
+ }
+ assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,durationUnit:'MINUTES'})).stiffnessDetails.duration,undefined);
+});
+test('stiffness timing is multiple and unique and conditional onset or other texts remain stored',()=>{
+ for(const timing of [[],['ALWAYS','MORNING'],['AFTER_ACTIVITY','OTHER']])assert.deepEqual(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,timing})).stiffnessDetails.timing,timing);
+ for(const timing of ['MORNING',['MORNING','MORNING'],['FUTURE'],[null],['MORNING','AFTER_REST','AFTER_ACTIVITY','ALWAYS','OTHER','EXTRA']])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,timing})));
+ for(const onsetRecall of ['UNKNOWN','WITH_PAIN']){
+  const details={schemaVersion:1,onsetRecall,onset:'Periodo precedente',onsetPrecision:'Circa',timing:[],timingOther:'Descrizione precedente'};
+  assert.deepEqual(JSON.parse(JSON.stringify(validateRecordData('PROBLEM',stiffnessProblem(details)).stiffnessDetails)),details);
+ }
+ const noCopy=validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,onsetRecall:'WITH_PAIN'},{painDetails:{schemaVersion:1,onset:'Da ieri'}}));assert.equal(noCopy.stiffnessDetails.onset,undefined);
+});
+test('stiffness validates real clinical days and raw bounded text while preserving empty strings',()=>{
+ for(const reviewedOn of ['2026-02-29','2026-11-31','2026-1-01','2026-12-01T10:00:00Z','',null])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,reviewedOn})));
+ assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,reviewedOn:'2024-02-29'})).stiffnessDetails.reviewedOn,'2024-02-29');
+ for(const [field,max] of [['timingOther',240],['onset',240],['onsetPrecision',240],['limitedMovements',240],['impact',4000],['notes',4000]] as const){
+  assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,[field]:'x'.repeat(max)})).stiffnessDetails[field].length,max);
+  assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,[field]:'x'.repeat(max+1)})));
+  assert.equal(validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,[field]:''})).stiffnessDetails[field],'');
+ }
+});
+test('stiffness rejects unsupported schema, enum, null fields and injected measurement links',()=>{
+ const fields=['schemaVersion','collectionState','source','reviewedOn','intensity','intensityReason','duration','durationUnit','durationState','timing','timingOther','frequency','movement','onsetRecall','onset','onsetPrecision','trend','limitedMovements','impact','notes'];
+ for(const field of fields)assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem({schemaVersion:1,[field]:null})));
+ for(const stiffnessDetails of [null,[],0,'text',{}, {schemaVersion:'1'},{schemaVersion:2},{schemaVersion:1,collectionState:'NOT_ASSESSABLE'},{schemaVersion:1,source:'DEVICE'},{schemaVersion:1,intensityReason:'NOT_PERFORMED'},{schemaVersion:1,durationUnit:'min'},{schemaVersion:1,durationState:'CONTINUOUS'},{schemaVersion:1,frequency:'DAILY'},{schemaVersion:1,movement:'VARIABLE'},{schemaVersion:1,onsetRecall:'TOGETHER'},{schemaVersion:1,trend:'UNKNOWN'},{schemaVersion:1,observationId:id},{schemaVersion:1,evaluationId:id},{schemaVersion:1,region:'Ginocchio'},{schemaVersion:1,future:'Preservare'}])assert.throws(()=>validateRecordData('PROBLEM',stiffnessProblem(stiffnessDetails)));
+ assert.throws(()=>validateRecordData('FINDING',{code:'stiffness',source:'PATIENT',collectionState:'PRESENT',stiffnessDetails:{schemaVersion:1}}));
+});
+test('all three problem extensions coexist, enrich legacy data and are protected independently from stripping',()=>{
+ const base={description:'Racconto'},stiffnessDetails={schemaVersion:1},painDetails={schemaVersion:1},narrative={schemaVersion:1};const all={...base,stiffnessDetails,painDetails,narrative};
+ for(const previous of [base,{...base,painDetails},{...base,narrative},{...base,painDetails,narrative},{...base,stiffnessDetails}]){
+  assert.doesNotThrow(()=>assertProblemStiffnessDetailsUpdate(previous,all));assert.doesNotThrow(()=>assertProblemPainDetailsUpdate(previous,all));assert.doesNotThrow(()=>assertProblemNarrativeUpdate(previous,all));
+ }
+ assert.equal(supportsProblemStiffnessDetails(all),true);assert.equal(supportsProblemPainDetails(all),true);assert.equal(supportsProblemNarrative(all),true);
+ assert.throws(()=>assertProblemStiffnessDetailsUpdate(all,{...base,painDetails,narrative}),(e:any)=>e.code==='STIFFNESS_DETAILS_SCHEMA_CHANGE');
+ assert.throws(()=>assertProblemPainDetailsUpdate(all,{...base,stiffnessDetails,narrative}),(e:any)=>e.code==='PAIN_DETAILS_SCHEMA_CHANGE');
+ assert.throws(()=>assertProblemNarrativeUpdate(all,{...base,painDetails,stiffnessDetails}),(e:any)=>e.code==='PROBLEM_NARRATIVE_SCHEMA_CHANGE');
+});
+test('stiffness support checks the complete persisted format including other extensions and unknown top-level fields',()=>{
+ for(const data of [{stiffnessDetails:{schemaVersion:2}},{stiffnessDetails:null},{stiffnessDetails:{schemaVersion:1,extra:'Preservare'}},{stiffnessDetails:{schemaVersion:1,intensity:null}},{stiffnessDetails:{schemaVersion:1},futureMetadata:'Preservare'},{stiffnessDetails:{schemaVersion:1},painDetails:{schemaVersion:2}},{stiffnessDetails:{schemaVersion:1},narrative:{schemaVersion:2}},{stiffnessDetails:{schemaVersion:1},painDetails:{schemaVersion:1},narrative:{schemaVersion:1},futureMetadata:'Preservare'}]){
+  assert.equal(supportsProblemStiffnessDetails(data),false);
+  assert.throws(()=>assertProblemStiffnessDetailsUpdate(data,{stiffnessDetails:{schemaVersion:1}}),(e:any)=>e.code==='UNSUPPORTED_STIFFNESS_DETAILS_VERSION');
+  if(data.painDetails!==undefined)assert.equal(supportsProblemPainDetails(data),false);
+  if(data.narrative!==undefined)assert.equal(supportsProblemNarrative(data),false);
+ }
+ assert.equal(supportsProblemStiffnessDetails({description:'Legacy'}),true);
 });

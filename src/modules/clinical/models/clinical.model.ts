@@ -38,3 +38,6 @@ ClinicalPublication.init({id:id(),recordId:uuid(),patientId:uuid(),carePathId:uu
 export class ClinicalHomeFeedback extends Model {declare id:string;declare publicationId:string;declare recordId:string;declare patientId:string;declare carePathId:string;declare actorUserId:string;declare operationId:string;declare data:Record<string,unknown>;}
 ClinicalHomeFeedback.init({id:id(),publicationId:uuid(),recordId:uuid(),patientId:uuid(),carePathId:uuid(),actorUserId:uuid(),operationId:uuid(),data:{type:DataTypes.JSONB,allowNull:false}},
  {sequelize,modelName:'clinicalHomeFeedback',tableName:'clinical_home_feedback',indexes:[{fields:['actorUserId','operationId'],unique:true},{fields:['publicationId']}]});
+/** One shared history per patient in the tenant; it is never duplicated into a problem. */
+export class PatientClinicalHistory extends Model {declare patientId:string;declare version:number;declare updatedByUserId:string;declare data:Record<string,any>;}
+PatientClinicalHistory.init({patientId:{...uuid(),primaryKey:true},version:version(),updatedByUserId:uuid(),data:{type:DataTypes.JSONB,allowNull:false}}, {sequelize,modelName:'patientClinicalHistory',tableName:'clinical_patient_histories'});

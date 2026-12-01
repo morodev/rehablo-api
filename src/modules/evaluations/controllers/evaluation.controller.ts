@@ -1,7 +1,7 @@
 import {testInstanceDto} from '../../human-body/services/testSnapshot.js';
 import {assertClinicalEvaluationRead,visibleClinicalEvaluations,clinicalEvaluationCapabilities} from '../services/clinicalReadGuard.js';
 import {assertClinicalWriteContext,clinicalInputError} from '../services/clinicalWriteGuard.js';
-import { assertClinicalEvaluationContext } from '../../clinical/services/clinical.service.js';
+import { assertClinicalEvaluationContext, withClinicalOperation } from '../../clinical/services/clinical.service.js';
 import { Request, Response } from 'express';
 import { Transaction } from 'sequelize';
 import { sequelize } from '../../../config/database.js';
@@ -294,13 +294,16 @@ export const reassessEvaluation = asyncHandler(async (req: Request,res: Response
         if(!patient) return null;
         await assertClinicalEvaluationRead(req,source,transaction);
         if(source.carePathId) await assertClinicalEvaluationContext(req,{carePathId:source.carePathId,patientId:source.patientId,},transaction);
-        return Evaluation.schema(schema).create({
+        const create=()=>Evaluation.schema(schema).create({
             patientId:source.patientId,userId:req.user!.id,structureId:req.access!.structureId!,
             date:new Date(),title:req.body?.title??source.title,status:'DRAFT',notes:null,
             parentEvaluationId:source.id,publishedToPatient:false,
             carePathId:source.carePathId??null,clinicalVisibility:source.clinicalVisibility??null,templateVersionId:source.templateVersionId??null,
             configurationSnapshot:source.configurationSnapshot??null
         },{transaction});
+        if(req.body?.operationId===undefined)return create();
+        const result=await withClinicalOperation(req,req.body.operationId,'reassess-evaluation',{sourceId:source.id,title:req.body?.title??null},transaction,async()=>({id:(await create()).id}));
+        return Evaluation.schema(schema).findByPk(result.id,{transaction});
     });
     if(!created) return sendErrorResponse(res,404,'Valutazione non trovata');
     return sendSuccessResponse(res,201,{...created.get({plain:true}),capabilities:await clinicalEvaluationCapabilities(req,created)},'Nuova rivalutazione creata');
