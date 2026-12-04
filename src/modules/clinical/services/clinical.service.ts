@@ -55,7 +55,7 @@ export async function getClinicalCapabilities(req:Request,transaction?:Transacti
  const flags=(tenant?.get('featureFlags') as any)?.clinical??{};
  const canRead=clinicalRoles.includes(actor.role)||actor.role==='PERSONAL_TRAINER';
  const canWrite=canRead&&(resolveGrantedScope(actor.permissions,'evaluation','create')!==null||resolveGrantedScope(actor.permissions,'protocol','create')!==null);
- return {enabled:flags.enabled===true,medicalEnabled:flags.medicalEnabled===true,trainingEnabled:flags.trainingEnabled===true,canManage:actor.role==='OWNER',canRead,canWrite,integrations:{ai:false,dictation:false,directDevices:false},documentSchemas:{videoAnalysis:1},patientHistorySchema:1,programItemSchemas:{details:1},sessionResultSchemas:{details:1,setDetails:1}};
+ return {enabled:flags.enabled===true,medicalEnabled:flags.medicalEnabled===true,trainingEnabled:flags.trainingEnabled===true,canManage:actor.role==='OWNER',canRead,canWrite,integrations:{ai:false,dictation:false,directDevices:false},documentSchemas:{videoAnalysis:1},patientHistorySchema:1,firstVisitSchema:1,visitWorkspaceSchema:1,programItemSchemas:{details:1},sessionResultSchemas:{details:1,setDetails:1}};
 }
 export async function setClinicalCapabilities(req:Request,body:any){
  return sequelize.transaction(async transaction=>{
@@ -330,7 +330,7 @@ export async function getProgress(req:Request,id:string){
 export async function getTimeline(req:Request,id:string){
  const access=await loadClinicalPath(req,id);const records=await visibleRecords(req,access);const ids=new Set(records.map(r=>r.id));
  const entries=await ClinicalAudit.schema(req.tenantSchema!).findAll({where:{carePathId:id},order:[['createdAt','DESC']],limit:1000});
- return entries.map(plain).filter(e=>!e.recordId||ids.has(e.recordId));
+ return entries.map(plain).filter(e=>!['FIRST_VISIT_DRAFT_SAVED','VISIT_WORKSPACE_SAVED'].includes(e.action)&&(!e.recordId||ids.has(e.recordId)));
 }
 export async function getPatientHistory(req:Request,pathId:string){
  const access=await loadClinicalPath(req,pathId);if(access.level!=='CLINICAL')fail('Anamnesi non disponibile','NOT_FOUND',404);

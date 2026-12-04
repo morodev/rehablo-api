@@ -29,7 +29,7 @@ router.post('/care-paths/:pathId/documents/upload', upload, asyncHandler(async (
     if (!req.file) fail('Seleziona un file');
     const file = req.file!;
     const mimeType = detectClinicalMime(file.buffer);
-    if (!mimeType) fail('Formato non supportato. Usa PDF, JPEG, PNG, WebP, MP4, MOV o WebM', 'UNSUPPORTED_MEDIA', 415);
+    if (!mimeType) fail('Formato non supportato. Usa PDF, DICOM Part 10, JPEG, PNG, GIF, WebP, MP4, MOV o WebM', 'UNSUPPORTED_MEDIA', 415);
     const originalName = clinicalFilename(file.originalname);
     const title = text(req.body.title || originalName, 'Titolo', 240, true)!;
     const evaluationId = req.body.evaluationId ? uuid(req.body.evaluationId)! : null;

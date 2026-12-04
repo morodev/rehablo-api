@@ -12,7 +12,9 @@ export const requiredMigrationNames = [
     '202611190001-treasury-automation.js',
     '202611220001-treasury-tag-category.js',
     '202611220002-patient-site-visibility.js',
-    '202612010001-clinical-patient-history.js'
+    '202612010001-clinical-patient-history.js',
+    '202612040001-clinical-first-visit-drafts.js',
+    '202612040002-clinical-visit-workspaces.js'
 ] as const;
 
 /** Read Sequelize's migration history without creating tables or running migrations. */

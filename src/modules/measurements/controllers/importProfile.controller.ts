@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { getCurrentTenantId } from '../../../middleware/auth.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
 import ImportProfile from '../models/catalog/importProfile.model.js';
@@ -26,7 +27,7 @@ export const getOne = asyncHandler(async (req: Request, res: Response) => {
  * Body: { sourceId, name, definition, status?, delimiter? }.
  */
 export const upsert = asyncHandler(async (req: Request, res: Response) => {
-    const tenantId = req.user!.tenants[0].id;
+    const tenantId = getCurrentTenantId(req);
     const { sourceId, name, definition, status, delimiter } = req.body as {
         sourceId?: string;
         name?: string;

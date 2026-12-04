@@ -5,7 +5,9 @@ import DeviceSource from '../models/catalog/deviceSource.model.js';
 import MetricDefinition from '../models/catalog/metricDefinition.model.js';
 import DeviceConnection from '../models/deviceConnection.model.js';
 import type { DeviceConnectionAttributes } from '../models/deviceConnection.model.js';
-import { encryptSecret } from '../utils/credentialCrypto.js';
+import { isDeepStrictEqual } from 'node:util';
+import { getCurrentTenantId } from '../../../middleware/auth.js';
+import { encryptSecret, decryptSecret } from '../utils/credentialCrypto.js';
 
 /** Rimuove il segreto cifrato prima di restituire una connessione al client. */
 function sanitizeConnection(conn: DeviceConnection) {
@@ -43,17 +45,22 @@ export const deviceMetrics = asyncHandler(async (req: Request, res: Response) =>
  */
 export const createConnection = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
-    const tenantId = req.user!.tenants[0].id;
-    const { sourceId, label, channel, credentials, config } = req.body as {
+    const tenantId = getCurrentTenantId(req);
+    const { sourceId, label, channel, credentials, config, operationId } = req.body as {
         sourceId?: string;
         label?: string;
         channel?: string;
+        operationId?: string;
         credentials?: string | Record<string, unknown>;
         config?: Record<string, unknown>;
     };
 
     if (!sourceId || !label || !channel) {
         return sendErrorResponse(res, 400, 'sourceId, label e channel sono obbligatori');
+    }
+
+    if (operationId !== undefined && (typeof operationId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId))) {
+        return sendErrorResponse(res, 400, 'Identificativo operazione non valido');
     }
 
     const device = await DeviceSource.findOne({ where: { sourceId } });
@@ -64,18 +71,24 @@ export const createConnection = asyncHandler(async (req: Request, res: Response)
         return sendErrorResponse(res, 400, `Il dispositivo non supporta il canale "${channel}"`);
     }
 
-    const credentialsEncrypted = credentials
-        ? encryptSecret(typeof credentials === 'string' ? credentials : JSON.stringify(credentials))
-        : null;
-
-    const connection = await DeviceConnection.schema(schema).create({
-        tenantId,
-        sourceId,
-        label,
-        channel: channel as any,
-        credentialsEncrypted,
-        config: config ?? null
-    });
+    const secret = credentials ? (typeof credentials === 'string' ? credentials : JSON.stringify(credentials)) : null;
+    const values = {tenantId, sourceId, label, channel: channel as DeviceConnectionAttributes['channel'],
+        credentialsEncrypted: secret === null ? null : encryptSecret(secret), config: config ?? null};
+    const records = DeviceConnection.schema(schema);
+    if (operationId) {
+        // The UUID is scoped to this tenant's table. The unique primary key serializes concurrent retries.
+        const [record, created] = await records.findOrCreate({where:{id:operationId},defaults:{...values,id:operationId}});
+        if (!created) {
+            const previous = record.toJSON() as DeviceConnectionAttributes;
+            if (previous.tenantId !== tenantId || previous.sourceId !== sourceId || previous.label !== label ||
+                previous.channel !== channel || !isDeepStrictEqual(previous.config ?? null, config ?? null) ||
+                (previous.credentialsEncrypted ? decryptSecret(previous.credentialsEncrypted) : null) !== secret) {
+                return sendErrorResponse(res, 409, 'Identificativo operazione già associato a una connessione diversa');
+            }
+        }
+        return sendSuccessResponse(res, created ? 201 : 200, sanitizeConnection(record), created ? 'Connessione dispositivo creata' : 'Connessione dispositivo già registrata');
+    }
+    const connection = await records.create(values);
 
     return sendSuccessResponse(res, 201, sanitizeConnection(connection), 'Connessione dispositivo creata');
 });

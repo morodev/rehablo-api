@@ -1,6 +1,9 @@
 import {fail} from './clinical.policy.js';
 
 export function detectClinicalMime(buffer: Buffer): string | null {
+    if (buffer.length >= 140 && buffer.toString('latin1',128,132) === 'DICM' && buffer.readUInt16LE(132) === 2) return 'application/dicom';
+    const gif = buffer.toString('latin1',0,6);
+    if (buffer.length >= 14 && ['GIF87a','GIF89a'].includes(gif) && buffer.readUInt16LE(6) > 0 && buffer.readUInt16LE(8) > 0) return 'image/gif';
     if (buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) return 'application/pdf';
     if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
     if (buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return 'image/png';

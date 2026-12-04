@@ -6,6 +6,12 @@ test('clinical upload detects bytes, never a client extension',()=>{
  assert.equal(detectClinicalMime(Buffer.from('<script>alert(1)</script>')),null);
  assert.equal(detectClinicalMime(Buffer.from('%PDF-1.7 test')),'application/pdf');
  assert.equal(detectClinicalMime(Buffer.from([137,80,78,71,13,10,26,10])),'image/png');
+ const dicom=Buffer.alloc(152); dicom.write('DICM',128); dicom.writeUInt16LE(2,132); dicom.write('UL',136);
+ assert.equal(detectClinicalMime(dicom),'application/dicom');
+ dicom[132]=0; assert.equal(detectClinicalMime(dicom),null);
+ assert.equal(detectClinicalMime(Buffer.from('DICM')),null);
+ assert.equal(detectClinicalMime(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')),'image/gif');
+ assert.equal(detectClinicalMime(Buffer.from('GIF89a')),null);
  assert.equal(clinicalFilename('../folder/private\u000a.pdf'),'private.pdf');
 });
 test('missing home measurements remain null and explicit zero survives',()=>{

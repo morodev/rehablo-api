@@ -76,6 +76,8 @@ async function bootstrap() {
     // Stripe signatures must be verified against the original bytes, before JSON parsing.
     app.post('/billing/webhook', express.raw({type: 'application/json', limit: '1mb'}), billingWebhook);
     app.use(bodyParser.urlencoded({ extended: false }));
+    app.put('/care-paths/:id/patients/:patientId/first-visit', bodyParser.json({limit: '512kb'}));
+    app.put('/care-paths/:id/patients/:patientId/visit-workspace', bodyParser.json({limit: '5mb'}));
     app.use(bodyParser.json());
 
     // Keep the anonymous share endpoint before root-mounted authenticated routers.

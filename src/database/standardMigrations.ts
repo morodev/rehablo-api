@@ -1,4 +1,6 @@
 import {migratePatientHistoryTenant} from '../modules/clinical/services/clinical.history.migration.js';
+import {migrateFirstVisitTenant} from '../modules/clinical/services/firstVisit.migration.js';
+import {migrateVisitWorkspaceTenant} from '../modules/clinical/services/visitWorkspace.migration.js';
 import {migrateClinicalTenant} from '../modules/clinical/services/clinical.migration.js';
 import {migrateTreasuryClassificationTenant} from './treasuryClassificationMigration.js';
 import {migrateTreasuryAutomationTenant} from './treasuryAutomationMigration.js';
@@ -14,7 +16,7 @@ import {assertDatabaseReady, readMigrationNames, requiredMigrationNames} from '.
 
 export {requiredMigrationNames} from './migrationStatus.js';
 
-const [initialSchemaName, appointmentRemindersName, quotePackageInvoicesName, activityRecurrencesName, clinicalWorkspaceName, treasuryClassificationName, treasuryAutomationName, treasuryTagCategoryName, patientVisibilityName, patientHistoryName] = requiredMigrationNames;
+const [initialSchemaName, appointmentRemindersName, quotePackageInvoicesName, activityRecurrencesName, clinicalWorkspaceName, treasuryClassificationName, treasuryAutomationName, treasuryTagCategoryName, patientVisibilityName, patientHistoryName, firstVisitName, visitWorkspaceName] = requiredMigrationNames;
 const quotePackageInvoiceLines = createRequire(import.meta.url)('../../migrations/20261031-quote-package-invoice-lines.js');
 const activityRecurrences = createRequire(import.meta.url)('../../migrations/20261031-activity-recurrences.js');
 const reminderStep = legacyBaseline.tenantMigrations.find(step => step.name === '20261028-appointment-reminders-v1')!;
@@ -186,7 +188,7 @@ async function applyTenantTreasuryAutomation(database: Sequelize, schema: string
 
 export async function migrateTreasuryAutomation(database: Sequelize): Promise<void> {
     for (const schema of await tenantSchemas(database)) {
-        try {await database.transaction(async transaction => {await provisionTenantSchema(database, schema, transaction);});}
+        try {await database.transaction(async transaction => {await provisionThroughPatientHistory(database, schema, transaction);});}
         catch (cause) {throw migrationFailure(`Treasury automation migration failed for ${schema}`,cause);}
     }
 }
@@ -200,7 +202,7 @@ async function applyTenantTreasuryTagCategory(database: Sequelize, schema: strin
 /** Adds optional catalogue links; existing movement classifications remain unchanged. */
 export async function migrateTreasuryTagCategory(database: Sequelize): Promise<void> {
     for (const schema of await tenantSchemas(database)) {
-        try {await database.transaction(transaction => provisionTenantSchema(database, schema, transaction));}
+        try {await database.transaction(transaction => provisionThroughPatientHistory(database, schema, transaction));}
         catch (cause) {throw migrationFailure(`Treasury tag category migration failed for ${schema}`, cause);}
     }
 }
@@ -213,7 +215,7 @@ async function applyTenantPatientVisibility(database: Sequelize, schema: string,
 
 export async function migratePatientVisibility(database: Sequelize): Promise<void> {
     for (const schema of await tenantSchemas(database)) {
-        try {await database.transaction(transaction => provisionTenantSchema(database, schema, transaction));}
+        try {await database.transaction(transaction => provisionThroughPatientHistory(database, schema, transaction));}
         catch (cause) {throw migrationFailure(`Patient visibility migration failed for ${schema}`, cause);}
     }
 }
@@ -285,8 +287,8 @@ export async function migrateActivityRecurrences(database: Sequelize): Promise<v
     }
 }
 
-/** Signup owns the transaction; no extra connection or global release lock is acquired. */
-export async function provisionTenantSchema(database: Sequelize, schema: string, transaction: Transaction): Promise<void> {
+/** Preserve the provisioning boundary used by releases preceding first-visit drafts. */
+async function provisionThroughPatientHistory(database: Sequelize, schema: string, transaction: Transaction): Promise<string[]> {
     await prepareTenant(database, schema, transaction);
     const applied = await readMigrationNames(database, schema, transaction);
     await applyTenantBaseline(database, schema, transaction, applied);
@@ -299,6 +301,25 @@ export async function provisionTenantSchema(database: Sequelize, schema: string,
     await applyTenantTreasuryTagCategory(database, schema, transaction, applied);
     await applyTenantPatientVisibility(database, schema, transaction, applied);
     await applyTenantPatientHistory(database, schema, transaction, applied);
+    return applied;
+}
+
+async function provisionThroughFirstVisit(database: Sequelize, schema: string, transaction: Transaction): Promise<string[]> {
+    const applied = await provisionThroughPatientHistory(database, schema, transaction);
+    if (!applied.includes(firstVisitName)) {
+        await migrateFirstVisitTenant(database, schema, transaction);
+        await recordTenantMigration(database, schema, firstVisitName, transaction);
+    }
+    return applied;
+}
+
+/** Signup owns the transaction; no extra connection or global release lock is acquired. */
+export async function provisionTenantSchema(database: Sequelize, schema: string, transaction: Transaction): Promise<void> {
+    const applied = await provisionThroughFirstVisit(database,schema,transaction);
+    if (!applied.includes(visitWorkspaceName)) {
+        await migrateVisitWorkspaceTenant(database,schema,transaction);
+        await recordTenantMigration(database,schema,visitWorkspaceName,transaction);
+    }
 }
 
 /** Catch tenants registered by a preceding API after the CLI discovered its tenant list. */
@@ -327,4 +348,24 @@ export async function reconcileTenantSchemas(database: Sequelize): Promise<numbe
 }
 
 async function applyTenantPatientHistory(database:Sequelize,schema:string,transaction:Transaction,applied:string[]){if(applied.includes(patientHistoryName))return;await migratePatientHistoryTenant(database,schema,transaction);await recordTenantMigration(database,schema,patientHistoryName,transaction);}
-export async function migratePatientHistory(database:Sequelize):Promise<void>{for(const schema of await tenantSchemas(database)){try{await database.transaction(transaction=>provisionTenantSchema(database,schema,transaction));}catch(cause){throw migrationFailure('Patient history migration failed for '+schema,cause);}}}
+export async function migratePatientHistory(database:Sequelize):Promise<void>{for(const schema of await tenantSchemas(database)){try{await database.transaction(transaction=>provisionThroughPatientHistory(database,schema,transaction));}catch(cause){throw migrationFailure('Patient history migration failed for '+schema,cause);}}}
+
+export async function migrateFirstVisitDrafts(database: Sequelize): Promise<void> {
+    for (const schema of await tenantSchemas(database)) {
+        try {
+            await database.transaction(transaction => provisionThroughFirstVisit(database, schema, transaction));
+        } catch (cause) {
+            throw migrationFailure('First visit draft migration failed for ' + schema, cause);
+        }
+    }
+}
+
+export async function migrateVisitWorkspaces(database: Sequelize): Promise<void> {
+    for (const schema of await tenantSchemas(database)) {
+        try {
+            await database.transaction(transaction => provisionTenantSchema(database,schema,transaction));
+        } catch (cause) {
+            throw migrationFailure('Visit workspace migration failed for ' + schema,cause);
+        }
+    }
+}
