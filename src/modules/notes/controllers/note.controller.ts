@@ -74,7 +74,6 @@ export const createNote = asyncHandler(async (req: Request, res: Response) => {
         contentDelta: body.contentDelta ?? null,
         patientId,
         agendaEventId: body.agendaEventId ?? null,
-        evaluationId: body.evaluationId ?? null,
         ownerUserId,
         structureId,
         createdByUserId: req.user!.id,
@@ -87,14 +86,13 @@ export const createNote = asyncHandler(async (req: Request, res: Response) => {
 
 export const getNotes = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
-    const { q, patientId, agendaEventId, evaluationId, type } = req.query as Record<string, string | undefined>;
+    const { q, patientId, agendaEventId, type } = req.query as Record<string, string | undefined>;
     const archived = parseBool(req.query.archived);
 
     const where: Record<string, unknown> = {
         ...scopeWhere(req, NOTE_SCOPE_FIELDS),
         ...(patientId ? { patientId } : {}),
         ...(agendaEventId ? { agendaEventId } : {}),
-        ...(evaluationId ? { evaluationId } : {}),
         ...(type && NOTE_TYPES.includes(type as NoteType) ? { type } : {}),
         ...(archived !== undefined ? { archived } : { archived: false })
     };
@@ -150,6 +148,7 @@ export const updateNote = asyncHandler(async (req: Request, res: Response) => {
     }
     delete update.id;
     delete update.createdByUserId;
+    delete update.evaluationId;
 
     const [rowsUpdated] = await Note.schema(schema).update(update, {
         where: { id: req.params.noteId, ...scopeWhere(req, NOTE_SCOPE_FIELDS) }

@@ -1,29 +1,9 @@
-import {testInstanceDto} from '../../human-body/services/testSnapshot.js';
 import { Request, Response } from 'express';
 import { Op } from 'sequelize';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
 import { Tenant, Structure } from '../../auth/models/index.js';
 import Patient from '../../patients/models/patient.model.js';
-import {
-    Evaluation,
-    HumanBodyAnswer,
-    HumanBodyAnswerInstance,
-    HumanBodyArticularity,
-    HumanBodyPoint,
-    HumanBodyQuestion,
-    HumanBodyQuestionnaire,
-    HumanBodyQuestionnaireInstance,
-    HumanBodyStrength,
-    HumanBodySymptom,
-    TestInstance,
-    UserAnswer,
-    UserScaleInstance,
-    Scale,
-    QuestionScale,
-    AnswerScale,
-    Test
-} from '../../evaluations/models/index.js';
 import Observation from '../../measurements/models/observation.model.js';
 import { ProtocolInstance, ProtocolPhaseInstance } from '../../protocols/models/index.js';
 import {
@@ -174,85 +154,6 @@ export const overview = asyncHandler(async (req: Request, res: Response) => {
     }, 'Portale paziente caricato');
 });
 
-export const evaluations = asyncHandler(async (req: Request, res: Response) => {
-    const rows = await Evaluation.schema(req.tenantSchema!).findAll({
-        where: { patientId: context(req).patientId, status: 'COMPLETED', publishedToPatient: true, carePathId: null },
-        attributes: ['id', 'date', 'title', 'status', 'structureId'],
-        order: [['date', 'DESC']],
-        limit: pageLimit(req), offset: pageOffset(req)
-    });
-    await audit(req, 'evaluations');
-    return sendSuccessResponse(res, 200, rows, 'Valutazioni concluse');
-});
-
-export const evaluationDetail = asyncHandler(async (req: Request, res: Response) => {
-    const schema = req.tenantSchema!;
-    const evaluation = await Evaluation.schema(schema).findOne({
-        where: { id: req.params.evaluationId, patientId: context(req).patientId, status: 'COMPLETED', publishedToPatient: true, carePathId: null },
-        attributes: { exclude: ['notes', 'userId'] },
-        include: [
-            { model: HumanBodyPoint.schema(schema) },
-            { model: HumanBodySymptom.schema(schema) },
-            { model: HumanBodyArticularity.schema(schema) },
-            { model: HumanBodyStrength.schema(schema) },
-            {
-                model: HumanBodyQuestionnaireInstance.schema(schema),
-                include: [
-                    { model: HumanBodyQuestionnaire.schema(schema), attributes: ['title', 'description'] },
-                    {
-                        model: HumanBodyAnswerInstance.schema(schema),
-                        as: 'answers',
-                        include: [
-                            { model: HumanBodyQuestion.schema(schema), as: 'question', attributes: ['text'] },
-                            { model: HumanBodyAnswer.schema(schema), as: 'answer', attributes: ['text', 'isCorrect'] }
-                        ]
-                    }
-                ]
-            },
-            {
-                model: UserScaleInstance.schema(schema),
-                include: [
-                    { model: Scale, attributes: ['name', 'description', 'isFullBody'] },
-                    {
-                        model: UserAnswer.schema(schema),
-                        include: [
-                            { model: QuestionScale, attributes: ['description'] },
-                            { model: AnswerScale, attributes: ['description', 'value'] }
-                        ]
-                    }
-                ]
-            },
-            {
-                model: TestInstance.schema(schema),
-                attributes: { exclude: ['notes', 'userId'] },
-                include: [{
-                    model: Test,
-                    required: false,
-                    attributes: ['id', 'name', 'description', 'patientText', 'type', 'isFullBody']
-                }]
-            }
-        ]
-    });
-    if (!evaluation) return sendErrorResponse(res, 404, 'Valutazione non disponibile');
-
-    const observations = await Observation.schema(schema).findAll({
-        where: { evaluationId: req.params.evaluationId, patientId: context(req).patientId, quality: 'GOOD' },
-        attributes: { exclude: ['metadata', 'rawFileId', 'operatorId'] },
-        order: [['effectiveDateTime', 'DESC']]
-    });
-    await audit(req, 'evaluation', req.params.evaluationId);
-    const plain=evaluation.get({plain:true}) as Record<string,any>;
-    if(Array.isArray(plain.testInstances))plain.testInstances=plain.testInstances.map((instance:any)=>{
-        const dto=testInstanceDto(instance);
-        const publicDefinition=(definition:Record<string,unknown>|null|undefined)=>definition?Object.fromEntries(['id','name','description','patientText','type','isFullBody'].filter(key=>definition[key]!==undefined).map(key=>[key,definition[key]])):null;
-        return {...dto,test:publicDefinition(dto.test),testSnapshot:publicDefinition(dto.testSnapshot)};
-    });
-    return sendSuccessResponse(res, 200, patientProjection({
-        ...plain,
-        observations
-    }), 'Valutazione conclusa');
-});
-
 export const protocols = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
     const rows = await ProtocolInstance.schema(schema).findAll({
@@ -388,8 +289,6 @@ export const invoiceDetail = asyncHandler(async (req: Request, res: Response) =>
 
 export default {
     overview,
-    evaluations,
-    evaluationDetail,
     protocols,
     protocolDetail,
     measurements,

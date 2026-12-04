@@ -2,7 +2,6 @@ import type {Request} from 'express';
 import type {Transaction} from 'sequelize';
 import {Op} from 'sequelize';
 import Evaluation from '../models/evaluation.model.js';
-import {evaluationCapabilities} from './evaluationGuard.js';
 import {clinicalInputError} from './clinicalWriteGuard.js';
 import Patient from '../../patients/models/patient.model.js';
 import {patientVisibilityWhere} from '../../patients/utils/patientVisibility.js';
@@ -49,19 +48,4 @@ export async function visibleClinicalRows<T>(req:Request,rows:T[]):Promise<T[]>{
     }
     const visibleIds=new Set((await visibleClinicalEvaluations(req,evaluations)).map(evaluation=>evaluation.id));
     return rows.filter(row=>!value(row,'evaluationId')||visibleIds.has(value(row,'evaluationId')));
-}
-export async function assertClinicalRowRead(req:Request,row:any){
-    if(row&&!(await visibleClinicalRows(req,[row])).length)throw clinicalInputError('Dato clinico non disponibile',404);
-}
-
-export async function clinicalEvaluationCapabilities(req:Request,evaluation:Evaluation){
-    const base=evaluationCapabilities(evaluation,req);
-    if(!evaluation.carePathId)return base;
-    const {loadClinicalPath,getClinicalCapabilities}=await import('../../clinical/services/clinical.service.js');
-    const access=await loadClinicalPath(req,evaluation.carePathId);
-    const flags=await getClinicalCapabilities(req);
-    const enabled=flags.enabled&&(access.path.kind!=='TRAINING'||flags.trainingEnabled);
-    const writable=enabled&&access.path.status==='ACTIVE'&&access.canContribute;
-    return {canEdit:base.canEdit&&writable&&evaluation.userId===access.userId,canReassess:base.canReassess&&writable,
-        lockReason:!enabled?'FEATURE_DISABLED':access.path.status!=='ACTIVE'?'PATH_NOT_ACTIVE':evaluation.userId!==access.userId?'NOT_OWNER':base.lockReason};
 }

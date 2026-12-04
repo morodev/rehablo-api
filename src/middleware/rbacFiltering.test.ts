@@ -4,21 +4,7 @@ import {sequelize} from '../config/database.js';
 import {patientScopeWhere} from './rbac.js';
 import Observation from '../modules/measurements/models/observation.model.js';
 import {listObservations} from '../modules/measurements/services/observation.service.js';
-import Point from '../modules/human-body/models/humanBodyPoint.model.js';
-import Questionnaire from '../modules/human-body/models/humanBodyQuestionnaireInstance.model.js';
-import Scale from '../modules/human-body/models/userScaleInstance.model.js';
-import TestInstance from '../modules/human-body/models/testInstance.model.js';
-import Symptom from '../modules/human-body/models/humanBodySymptom.model.js';
-import Strength from '../modules/human-body/models/humanBodyStrength.model.js';
-import Articularity from '../modules/human-body/models/humanBodyArticularity.model.js';
 import TimeOff from '../modules/agenda/models/timeOffRequest.model.js';
-import {getQuestionnaireInstances} from '../modules/human-body/controllers/questionnaireInstance.controller.js';
-import {getUserScaleInstances} from '../modules/human-body/controllers/scaleInstance.controller.js';
-import {getUserTestInstances} from '../modules/human-body/controllers/testInstance.controller.js';
-import {getSymptomsByBodyPart} from '../modules/human-body/controllers/symptom.controller.js';
-import {getStrengthByBodyPart} from '../modules/human-body/controllers/strength.controller.js';
-import {getArticularityByBodyPart} from '../modules/human-body/controllers/articularity.controller.js';
-import {getAllHumanBodyPoints, getAllHumanBodyPointsWithEvents} from '../modules/human-body/controllers/point.controller.js';
 import {getTimeOffRequests} from '../modules/agenda/controllers/timeOff.controller.js';
 
 const id = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, '0')}`;
@@ -59,35 +45,6 @@ for (const scope of ['own', 'structure'] as const) {
         assert.ok(emitted.includes(`"patientId" = '${id(3)}'`));
         assert.ok(emitted.includes(`"metricCode" = 'force'`));
     });
-}
-
-const clinicalLists = [
-    ['questionnaires', Questionnaire, getQuestionnaireInstances],
-    ['scales', Scale, getUserScaleInstances],
-    ['tests', TestInstance, getUserTestInstances],
-    ['symptoms', Symptom, getSymptomsByBodyPart],
-    ['strength', Strength, getStrengthByBodyPart],
-    ['articularity', Articularity, getArticularityByBodyPart],
-    ['points', Point, getAllHumanBodyPoints],
-    ['points with events', Point, getAllHumanBodyPointsWithEvents]
-] as const;
-
-for (const [name, model, handler] of clinicalLists) {
-    for (const scope of ['own', 'structure', 'tenant'] as const) {
-        it(`${name}: ${scope} permissions intersect the selected patient and evaluation`, async t => {
-            const query = capture(t, model);
-            const response = await invoke(handler, request(scope, {patientId: id(3), evaluationId: id(4)}));
-            assert.equal(response.status, 200);
-            const emitted = query();
-            assert.ok(emitted.includes(`"patientId" = '${id(3)}'`), 'the patient filter must never be discarded');
-            assert.ok(emitted.includes(`"evaluationId" = '${id(4)}'`));
-            if (scope === 'own') assert.ok(emitted.includes(`"userId" = '${id(1)}'`));
-            assert.ok(emitted.includes(`SELECT "id" FROM "${schema}"."patients"`));
-            assert.ok(emitted.includes('"visibleStructureIds" IS NULL'));
-            assert.ok(emitted.includes(`ARRAY['${id(2)}']::uuid[]`));
-            assert.ok(!emitted.includes('"structureId" ='), 'clinical provenance is not a site filter');
-        });
-    }
 }
 
 it('observation requests without a selected structure retain the deny-all predicate', async t => {

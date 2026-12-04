@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { Model, Transaction } from 'sequelize';
+import type { Transaction } from 'sequelize';
 import Patient from '../../patients/models/patient.model.js';
 import Evaluation from '../models/evaluation.model.js';
 import HumanBodyPoint from '../../human-body/models/humanBodyPoint.model.js';
@@ -55,25 +55,4 @@ export async function assertClinicalWriteContext(
         transaction,lock:transaction.LOCK.SHARE
     });
     if (!patient) throw clinicalInputError('Paziente non trovato',404);
-}
-
-/** Never permit a partial update to reparent an existing clinical result. */
-export function clinicalChanges(input: Record<string, unknown>, fields: readonly string[], record?: Model): Record<string,unknown> {
-    const protectedFields=['id','patientId','evaluationId','humanBodyPointId','structureId','userId','createdAt','updatedAt'];
-    const unchanged=(field:string)=>{
-        if(!record)return false;
-        const stored=record.get(field);
-        if(stored instanceof Date)return new Date(input[field] as string).getTime()===stored.getTime();
-        return String(input[field]??'')===String(stored??'');
-    };
-    if (protectedFields.some(field=>Object.prototype.hasOwnProperty.call(input,field) && !unchanged(field))) {
-        throw clinicalInputError('I collegamenti e l\'autore di un dato clinico non sono modificabili');
-    }
-    const changes=Object.fromEntries(fields.filter(field=>Object.prototype.hasOwnProperty.call(input,field)).map(field=>[field,input[field]]));
-    if (!Object.keys(changes).length) throw clinicalInputError('Nessun campo aggiornabile ricevuto');
-    return changes;
-}
-
-export function clinicalRecordContext(record: Model): Record<string,unknown> {
-    return {patientId:record.get('patientId'),evaluationId:record.get('evaluationId'),humanBodyPointId:record.get('humanBodyPointId')};
 }

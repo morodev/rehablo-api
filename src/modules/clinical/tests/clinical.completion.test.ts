@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import catalog from '../clinical.assessment.catalog.js';
 import {validateClinicalDetails,validateAssessment,validateLocationDetails,validatePatientHistory,validateVideoAnalysis,validateFieldDefinitions,assertTemplateResponseSnapshot} from '../services/clinical.completion.policy.js';
-import {validateRecordData,validateTemplate,comparableKey,assertCompletionUpdate,supportsCompletionData} from '../services/clinical.policy.js';
+import {validateRecordData,comparableKey,assertCompletionUpdate,supportsCompletionData} from '../services/clinical.policy.js';
 import {migratePatientHistoryTenant} from '../services/clinical.history.migration.js';
-import {assessmentTrialSnapshot,assessmentTrialRowId} from '../services/clinical.assessment-comparison.js';
 import {validateComparison} from '../services/clinical.completion.policy.js';
 const id='11111111-1111-4111-8111-111111111111';
 test('all catalog schemas accept partial input and reject unsupported keys without inferring answers',()=>{
@@ -80,25 +79,6 @@ test('trial comparison selection preserves explicit identity and rejects invente
  for(const comparison of [{schemaVersion:1},{schemaVersion:1,assessmentTrials:[reference,{...reference,field:'value'}]},{schemaVersion:1,assessmentTrials:[{...reference,field:'pain'}]},{schemaVersion:1,observationIds:[id],assessmentTrials:[reference],referenceObservationId:id,referenceAssessmentTrial:reference},{schemaVersion:1,assessmentTrials:[reference],snapshots:[]}])assert.throws(()=>validateComparison(comparison));
 });
 
-test('trial snapshots use explicit conditions, preserve actual provenance and make manual strength descriptive only',()=>{
- const trial={id,side:'LEFT',value:0,quality:'VALID',position:'SUPINE',source:'DOCUMENT',reviewedOn:'2026-01-03',stabilization:'Supporto distale',protocol:'Protocollo raccolto',contraction:'ISOMETRIC'};
- const ref={findingId:id,trialId:id},record={version:3,visibility:'CLINICAL',authorUserId:id,title:'Forza',status:'DRAFT',data:{region:'front_left_knee',collectionState:'PRESENT',assessment:{schemaVersion:1,kind:'strength',answers:{muscleGroup:'Estensori',measurementMethod:'MANUAL',trials:[trial]}}}};
- const snapshot=assessmentTrialSnapshot(record,ref);assert.equal(snapshot.rowId,assessmentTrialRowId(ref));assert.equal(snapshot.value,0);assert.equal(snapshot.method,'MANUAL');assert.equal(snapshot.unit,'score/5');assert.equal(snapshot.status,'AVAILABLE');assert.match(snapshot.reason,/senza percentuali/);assert.equal(snapshot.provenance,'DOCUMENT');assert.equal(snapshot.percentage,undefined);
- const incomplete=structuredClone(record);delete (incomplete.data.assessment.answers.trials[0] as any).protocol;const invalid=assessmentTrialSnapshot(incomplete,ref);assert.equal(invalid.status,'INVALID');assert.match(invalid.reason,/protocollo/);assert.equal(invalid.comparisonKey,undefined);
- const changed=structuredClone(record);changed.data.assessment.answers.trials[0].position='SITTING';assert.notEqual(assessmentTrialSnapshot(changed,ref).comparisonKey,snapshot.comparisonKey);
- const unavailable=structuredClone(record);unavailable.data.assessment.answers.trials=[];assert.equal(assessmentTrialSnapshot(unavailable,ref).status,'UNAVAILABLE');
- const future=structuredClone(record);future.data.assessment.schemaVersion=2;assert.equal(assessmentTrialSnapshot(future,ref).status,'INVALID');
-});
-
-
-test('reassessment settings preserve missing legacy rules and explicit false without changing old snapshots',()=>{
- const item={code:'pain',label:'Dolore',group:'SYMPTOMS',visibility:'PRIMARY',order:0,fields:[]};
- const legacy=validateTemplate({items:[item]}).items[0];assert.equal(Object.hasOwn(legacy,'reassessment'),false);assert.equal(Object.hasOwn(legacy,'reference'),false);
- const first={...item,reference:{type:'FIRST'},reassessment:{repropose:false,showDifference:false,showPercentage:false}};
- const saved=validateTemplate({items:[first]}).items[0];assert.deepEqual(saved.reassessment,first.reassessment);assert.equal(saved.reference?.type,'FIRST');
- assert.deepEqual(validateTemplate({items:[{...item,reassessment:{showPercentage:true}}]}).items[0].reassessment,{showPercentage:true});
- for(const reassessment of [null,{repropose:'false'},{showPercentage:0},{future:true}])assert.throws(()=>validateTemplate({items:[{...item,reassessment}]}));
-});
 test('reassessment metadata is partial-collection safe but rejects future schemas and lost or substituted origins',()=>{
  const reassessment={schemaVersion:1,sourceVersion:2,sourceField:'intensity',conditionsConfirmed:false};
  const value={code:'stiffness',source:'PATIENT',collectionState:'NOT_COLLECTED',reassessment};

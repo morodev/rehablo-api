@@ -9,7 +9,7 @@ import User from '../../auth/models/user.model.js';
 import Patient from '../../patients/models/patient.model.js';
 import Evaluation from '../../evaluations/models/evaluation.model.js';
 import {CarePath,CarePathMember,ClinicalRecord} from '../models/clinical.model.js';
-import {loadClinicalPath,loadClinicalRecord,getClinicalCapabilities,assertClinicalWrite,assertClinicalEvaluationContext} from '../services/clinical.service.js';
+import {loadClinicalPath,loadClinicalRecord,getClinicalCapabilities,assertClinicalWrite} from '../services/clinical.service.js';
 const id='11111111-1111-4111-8111-111111111111',patientId='22222222-2222-4222-8222-222222222222',structureId='33333333-3333-4333-8333-333333333333';
 function row(data:any){return {...data,get(key:any){return typeof key==='string'?this[key]:data;}};}
 function fixture(t:any,options:any={}){
@@ -77,27 +77,18 @@ test('confirmed evaluation contributes readable history without changing authors
  t.mock.method(Evaluation,'schema',()=>({findByPk:async()=>row({status:'COMPLETED'})}));
  const result=await loadClinicalRecord(req,id);assert.equal(result.record.authorUserId,patientId);
 });
-test('legacy evaluations without path remain independent from clinical feature flags',async()=>{
- const result=await assertClinicalEvaluationContext({} as Request,{patientId});
- assert.deepEqual(result,{carePathId:null,templateVersionId:null,configurationSnapshot:null,clinicalVisibility:null});
-});
-test('path identity must match the patient when creating an evaluation',async t=>{
- const {req}=fixture(t,{enabled:true});
- await assert.rejects(assertClinicalEvaluationContext(req,{patientId:id,carePathId:id}),/non corrispondono/);
-});
 
 test('membership downgrade removes access to own earlier clinical records',async t=>{
  const {req}=fixture(t,{level:'OPERATIONAL'});
  t.mock.method(ClinicalRecord,'schema',()=>({findByPk:async()=>row({id,carePathId:id,authorUserId:id,visibility:'CLINICAL',status:'CONFIRMED',evaluationId:null})}));
  await assert.rejects(loadClinicalRecord(req,id),(e:any)=>e.statusCode===404);
 });
-test('enable then disable restores read-only history without changing ordinary no-path context',async t=>{
+test('enable then disable restores read-only access to the path history',async t=>{
  const options={enabled:false};const {req}=fixture(t,options);const access=await loadClinicalPath(req,id);
  await assert.rejects(assertClinicalWrite(req,access),(e:any)=>e.code==='FEATURE_DISABLED');
  options.enabled=true;await assertClinicalWrite(req,access);
  options.enabled=false;await assert.rejects(assertClinicalWrite(req,access),(e:any)=>e.code==='FEATURE_DISABLED');
  assert.equal((await loadClinicalPath(req,id)).path.id,id);
- assert.deepEqual(await assertClinicalEvaluationContext(req,{patientId}),{carePathId:null,templateVersionId:null,configurationSnapshot:null,clinicalVisibility:null});
 });
 
 test('operational membership cannot read medical documents even if a legacy row is mislabeled',async t=>{

@@ -35,7 +35,6 @@ import agendaRoutes from './modules/agenda/routes/agenda.routes.js';
 import configurationRoutes from './modules/configuration/routes/configuration.routes.js';
 import humanBodyRoutes from './modules/human-body/routes/human-body.routes.js';
 import protocolRoutes from './modules/protocols/routes/protocol.routes.js';
-import evaluationRoutes from './modules/evaluations/routes/evaluation.routes.js';
 import measurementsRoutes from './modules/measurements/routes/measurements.routes.js';
 import noteRoutes from './modules/notes/routes/note.routes.js';
 import activitiesRoutes from './modules/activities/routes/activities.routes.js';
@@ -101,7 +100,6 @@ async function bootstrap() {
     app.use(configurationRoutes);
     app.use(humanBodyRoutes);
     app.use(protocolRoutes);
-    app.use(evaluationRoutes);
     app.use(measurementsRoutes);
     app.use(noteRoutes);
     app.use(maintenanceRoutes);

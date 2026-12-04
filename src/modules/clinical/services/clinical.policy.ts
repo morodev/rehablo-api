@@ -1,5 +1,5 @@
-import {validateClinicalDetails,validateLocationDetails,validateAssessment,validateVideoAnalysis,validateTemplateResponse,validateComparison,validateFieldDefinitions,validateProgramItemDetails,validateSessionResultDetails,validateSessionSetDetails,exact} from './clinical.completion.policy.js';
-import {CLINICAL_GROUPS, type RecordKind, type TemplateData, type MovementContextV1, type PainContextV1, type ProblemPainDetailsV1, type ProblemNarrativeV1, type ProblemStiffnessDetailsV1} from '../clinical.types.js';
+import {validateClinicalDetails,validateLocationDetails,validateAssessment,validateVideoAnalysis,validateTemplateResponse,validateComparison,validateProgramItemDetails,validateSessionResultDetails,validateSessionSetDetails,exact} from './clinical.completion.policy.js';
+import {type RecordKind, type MovementContextV1, type PainContextV1, type ProblemPainDetailsV1, type ProblemNarrativeV1, type ProblemStiffnessDetailsV1} from '../clinical.types.js';
 export class ClinicalError extends Error {constructor(public statusCode:number,message:string,public code='CLINICAL_VALIDATION'){super(message);}}
 export function fail(message:string,code='CLINICAL_VALIDATION',statusCode=400):never {throw new ClinicalError(statusCode,message,code);}
 export function object(value:unknown):Record<string,any> {if(!value||typeof value!=='object'||Array.isArray(value))fail('Oggetto non valido');return value as Record<string,any>;}
@@ -24,13 +24,6 @@ function keep(data:Record<string,any>,keys:string[]):Record<string,any>{
 }
 function date(value:unknown,label:string){if(value===undefined||value===null||value==='')return undefined;if(typeof value!=='string'||!Number.isFinite(Date.parse(value)))fail(label+' non valida');return value;}
 export function expectedVersion(value:unknown,current:number){if(!Number.isInteger(value)||value!==current)fail('Il dato è stato modificato. Ricarica prima di salvare.','VERSION_CONFLICT',409);}
-export function validateTemplate(value:unknown):TemplateData {
- const data=object(value);if(!Array.isArray(data.items)||data.items.length>300)fail('Elementi del modello non validi');const seen=new Set<string>();
- return {items:data.items.map((raw:any,index:number)=>{
- const item=exact(raw,['code','group','label','visibility','order','fields','method','fieldDefinitions','scale','reference','reassessment']);const code=text(item.code,'Codice',120,true)!;if(seen.has(code))fail('Elemento ripetuto nel modello');seen.add(code);
- return {code,label:text(item.label,'Etichetta',180,true)!,group:choice(item.group,CLINICAL_GROUPS,'Gruppo'),visibility:choice(item.visibility,['PRIMARY','DETAIL','CATALOG'] as const,'Visibilità'),order:numeric(item.order,'Ordine',0,10000)??index,fields:strings(item.fields,'Campi')??[],...(item.method?{method:text(item.method,'Metodo',200)}:{}),...(item.fieldDefinitions===undefined?{}:{fieldDefinitions:validateFieldDefinitions(item.fieldDefinitions) as any}),...(item.scale===undefined?{}:{scale:validateTemplateScale(item.scale)}),...(item.reference===undefined?{}:{reference:validateTemplateReference(item.reference)}),...(item.reassessment===undefined?{}:{reassessment:validateTemplateReassessment(item.reassessment)})};
- })};
-}
 const sides=['LEFT','RIGHT','BILATERAL','CENTRAL','NA','UNKNOWN'] as const;
 // Stable identities from the existing clinical body chart, not 3D surface anchors.
 const movementRegions = new Set(["front_head","front_neck","front_trunk","front_lumbar","front_left_shoulder","front_right_shoulder","front_left_arm","front_right_arm","front_left_forearm","front_right_forearm","front_left_elbow","front_right_elbow","front_left_hand","front_left_wrist","front_right_hand","front_right_wrist","front_pelvis","front_left_thigh","front_right_thigh","front_left_knee","front_right_knee","front_left_leg","front_right_leg","front_left_ankle","front_right_ankle","front_left_foot","front_right_foot","back_head","back_neck","back_trunk","back_right_shoulder","back_left_shoulder","back_right_arm","back_left_arm","back_right_forearm","back_left_forearm","back_right_hand","back_left_hand","back_right_wrist","back_left_wrist","back_right_elbow","back_left_elbow","back_lumbar","back_pelvis","back_right_thigh","back_left_thigh","back_right_leg","back_left_leg","back_right_knee","back_left_knee","back_right_ankle","back_left_ankle","back_right_foot","back_right_heel","back_left_heel","back_left_foot"]);
@@ -323,8 +316,6 @@ export function comparableKey(observation:any):string{const key:any[]=[observati
  return JSON.stringify(key);
 }
 
-function validateTemplateScale(value:unknown){const v=exact(value,['min','max','unit']);const min=numeric(v.min,'Minimo'),max=numeric(v.max,'Massimo');if(min===undefined||max===undefined||min>=max)fail('Intervallo scala non valido');return {min,max,unit:text(v.unit,'Unità',80)};}
-function validateTemplateReference(value:unknown){const v=exact(value,['type','description']);return {type:choice(v.type,['NONE','PREVIOUS','FIRST','EXPLICIT'] as const,'Riferimento'),description:text(v.description,'Descrizione',4000)};}
 const completionKeys:Partial<Record<RecordKind,string[]>>={PROBLEM:['clinicalDetails','locationDetails'],FINDING:['assessment','templateResponse','comparison','reassessment'],DOCUMENT:['videoAnalysis']};
 export function supportsCompletionData(kind:RecordKind,data:any):boolean {
  const keys=completionKeys[kind]??[];const nested=kind==='PROGRAM'?Array.isArray(data?.items)&&data.items.some((item:any)=>item.details!==undefined):kind==='SESSION'?Array.isArray(data?.results)&&data.results.some((result:any)=>result.details!==undefined||Array.isArray(result.sets)&&result.sets.some((set:any)=>set.details!==undefined)):false;if(!nested&&!keys.some(key=>data?.[key]!==undefined))return true;
@@ -341,11 +332,6 @@ export function assertCompletionUpdate(kind:RecordKind,previous:any,next:any){
  if(kind==='FINDING'&&previous.assessment&&next.assessment?.kind!==previous.assessment.kind)fail('Il tipo di esame non può essere sostituito','CLINICAL_SCHEMA_CHANGE',409);
 }
 
-function validateTemplateReassessment(value:unknown){
- const v=exact(value,['repropose','showDifference','showPercentage']);
- for(const field of Object.keys(v))if(typeof v[field]!=='boolean')fail('Opzione rivalutazione non valida');
- return {...v} as {repropose?:boolean;showDifference?:boolean;showPercentage?:boolean};
-}
 function validateReassessment(value:unknown){
  const v=exact(value,['schemaVersion','sourceVersion','sourceTrialId','sourceField','conditionsConfirmed']);
  if(v.schemaVersion!==1)fail('Versione della rivalutazione non supportata','UNSUPPORTED_CLINICAL_SCHEMA');

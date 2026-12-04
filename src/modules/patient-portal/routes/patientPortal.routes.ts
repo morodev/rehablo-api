@@ -50,8 +50,6 @@ router.patch(
 
 const patientGuards = [requireAuth, requirePatientPortalAccess, resolveTenantSchema];
 router.get('/patient-portal/overview', ...patientGuards, patientPortalController.overview);
-router.get('/patient-portal/evaluations', ...patientGuards, patientPortalController.evaluations);
-router.get('/patient-portal/evaluations/:evaluationId', ...patientGuards, patientPortalController.evaluationDetail);
 router.get('/patient-portal/protocols', ...patientGuards, patientPortalController.protocols);
 router.get('/patient-portal/protocols/:protocolId', ...patientGuards, patientPortalController.protocolDetail);
 router.get('/patient-portal/measurements', ...patientGuards, patientPortalController.measurements);
@@ -74,8 +72,6 @@ router.patch('/staff/patient-appointment-requests/:id', requireAuth, requirePerm
     resolveTenantSchema, appointmentRequests.resolveStaffRequest);
 router.get('/staff/patient-appointment-requests/:id/candidates', requireAuth, requirePermission('agenda', 'update', 'structure'),
     resolveTenantSchema, appointmentRequests.candidateEvents);
-router.patch('/staff/patients/:patientId/portal/evaluations/:id', requireAuth, requirePermission('evaluation', 'update'),
-    resolveTenantSchema, publication.publishEvaluation);
 router.get('/staff/patients/:patientId/portal/content', requireAuth, requirePermission('evaluation', 'update'),
     resolveTenantSchema, publication.staffContent);
 router.patch('/staff/patients/:patientId/portal/protocols/:id', requireAuth, requirePermission('protocol', 'update'),

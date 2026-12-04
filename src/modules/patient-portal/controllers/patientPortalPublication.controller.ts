@@ -5,7 +5,6 @@ import { Op } from 'sequelize';
 import { scopeWhere } from '../../../middleware/rbac.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendErrorResponse, sendSuccessResponse } from '../../../utils/response.js';
-import { Evaluation } from '../../evaluations/models/index.js';
 import { ProtocolInstance } from '../../protocols/models/index.js';
 import { ProtocolTemplate } from '../../protocols/models/catalog/index.js';
 import Patient from '../../patients/models/patient.model.js';
@@ -31,34 +30,14 @@ async function staffPatient(req: Request) {
     return Patient.schema(req.tenantSchema!).findOne({ where });
 }
 
-export const publishEvaluation = asyncHandler(async (req: Request, res: Response) => {
-    if (typeof req.body?.published !== 'boolean') return sendErrorResponse(res, 422, 'Indica se condividere la valutazione');
-    if (!await staffPatient(req)) return sendErrorResponse(res, 404, 'Paziente non disponibile');
-    const row = await Evaluation.schema(req.tenantSchema!).findOne({ where: {
-        id: req.params.id, patientId: req.params.patientId,
-        ...scopeWhere(req, { ownerField: 'userId', structureField: 'structureId' })
-    } });
-    if (!row) return sendErrorResponse(res, 404, 'Valutazione non disponibile');
-    if (row.carePathId) return sendErrorResponse(res, 409, 'Pubblica i singoli programmi, documenti e referti dal percorso clinico');
-    if (req.body.published && row.get('status') !== 'COMPLETED') return sendErrorResponse(res, 409, 'Concludi prima la valutazione');
-    await row.update({ publishedToPatient: req.body.published });
-    return sendSuccessResponse(res, 200, { published: row.get('publishedToPatient') });
-});
-
 export const staffContent = asyncHandler(async (req: Request, res: Response) => {
     if (!await staffPatient(req)) return sendErrorResponse(res, 404, 'Paziente non disponibile');
-    const [evaluations, protocols] = await Promise.all([
-        Evaluation.schema(req.tenantSchema!).findAll({ where: {
-            patientId: req.params.patientId, status: 'COMPLETED', carePathId: null,
-            ...scopeWhere(req, { ownerField: 'userId', structureField: 'structureId' })
-        }, attributes: ['id', 'title', 'date', 'publishedToPatient'], order: [['date', 'DESC']] }),
-        ProtocolInstance.schema(req.tenantSchema!).findAll({ where: {
+    const protocols = await ProtocolInstance.schema(req.tenantSchema!).findAll({ where: {
             patientId: req.params.patientId, ...scopeWhere(req, { ownerField: 'userId' })
         }, attributes: ['id', 'startDate', 'publishedToPatient'],
         include: [{ model: ProtocolTemplate, attributes: ['name'], required: false }],
-        order: [['startDate', 'DESC']] })
-    ]);
-    return sendSuccessResponse(res, 200, { evaluations, protocols });
+        order: [['startDate', 'DESC']] });
+    return sendSuccessResponse(res, 200, { protocols });
 });
 
 export const publishProtocol = asyncHandler(async (req: Request, res: Response) => {

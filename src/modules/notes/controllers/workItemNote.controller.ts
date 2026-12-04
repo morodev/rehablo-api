@@ -103,7 +103,6 @@ export const createNote = asyncHandler(async (req: Request, res: Response) => {
             contentDelta: body.contentDelta ?? null,
             patientId: body.patientId ?? null,
             agendaEventId: body.agendaEventId ?? null,
-            evaluationId: body.evaluationId ?? null,
             ownerUserId: assignedUserIds[0],
             structureId: req.access!.structureId,
             createdByUserId: req.access!.userId,
@@ -119,14 +118,13 @@ export const createNote = asyncHandler(async (req: Request, res: Response) => {
 
 export const getNotes = asyncHandler(async (req: Request, res: Response) => {
     const schema = req.tenantSchema!;
-    const {q, patientId, agendaEventId, evaluationId, type, assignedToMe, createdByMe} = req.query as Record<string, string | undefined>;
+    const {q, patientId, agendaEventId, type, assignedToMe, createdByMe} = req.query as Record<string, string | undefined>;
     const archived = parseBool(req.query.archived);
     const assignedIds = assignedToMe === 'true' ? await assignedNoteIds(schema, req.access!.userId) : undefined;
     const visibility = await visibleNoteWhere(req, assignedIds);
     const base: Record<string, unknown> = {
         ...(patientId ? {patientId} : {}),
         ...(agendaEventId ? {agendaEventId} : {}),
-        ...(evaluationId ? {evaluationId} : {}),
         ...(type && NOTE_TYPES.includes(type as NoteType) ? {type} : {}),
         ...(archived !== undefined ? {archived} : {archived: false}),
         ...(createdByMe === 'true' ? {createdByUserId: req.access!.userId} : {})
@@ -182,7 +180,7 @@ export const updateNote = asyncHandler(async (req: Request, res: Response) => {
     }
 
     const creatorFields = ['type', 'title', 'contentHtml', 'contentText', 'contentDelta', 'patientId',
-        'agendaEventId', 'evaluationId', 'pinned', 'archived'] as const;
+        'agendaEventId', 'pinned', 'archived'] as const;
     const collaboratorFields = ['title', 'contentHtml', 'contentText', 'contentDelta', 'pinned'] as const;
     const update: Record<string, unknown> = {updatedByUserId: currentUserId};
     for (const field of isCreator ? creatorFields : collaboratorFields) {

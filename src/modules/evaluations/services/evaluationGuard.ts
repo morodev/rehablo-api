@@ -1,6 +1,3 @@
-import type { Request } from 'express';
-import { getGrantedPermissions } from '../../../middleware/rbac.js';
-import { resolveGrantedScope } from '../../auth/rbac/permissions.js';
 import Evaluation from '../models/evaluation.model.js';
 import type { Transaction } from 'sequelize';
 
@@ -19,11 +16,7 @@ function isSameDay(a: Date, b: Date): boolean {
     );
 }
 
-/**
- * Una valutazione è modificabile (FASE E) SOLO se è ancora `DRAFT` ed è stata creata OGGI. Con la
- * chiusura ("Salva e chiudi" → `COMPLETED`) o al passaggio di giornata diventa immutabile per sempre:
- * per modificarla si crea una nuova valutazione derivata (`/evaluation/:id/clone`).
- */
+/** Modifiche consentite alle bozze create nella giornata corrente. */
 export function isEvaluationEditable(evaluation: Evaluation): boolean {
     if (evaluation.get('status') !== 'DRAFT') return false;
     const createdAt = evaluation.get('createdAt') as Date | undefined;
@@ -57,33 +50,7 @@ export async function assertEvaluationEditable(
     if (!isEvaluationEditable(evaluation)) {
         throw httpError(
             409,
-            'La valutazione è chiusa (sola lettura) e non è più modificabile. ' +
-                'Duplicala in una nuova valutazione per apportare modifiche.'
+            'La registrazione è chiusa o appartiene a un’altra giornata.'
         );
     }
-}
-
-/** La data della valutazione non può essere futura (FASE E). Ritorna un errore 400 se lo è. */
-export function assertNotFutureDate(date?: string | Date | null): void {
-    if (!date) return;
-    const d = new Date(date);
-    if (Number.isNaN(d.getTime())) {
-        throw httpError(400, 'Data non valida');
-    }
-    const endOfToday = new Date();
-    endOfToday.setHours(23, 59, 59, 999);
-    if (d.getTime() > endOfToday.getTime()) {
-        throw httpError(400, 'La data della valutazione non può essere futura');
-    }
-}
-
-
-export function evaluationCapabilities(evaluation: Evaluation, req: Request) {
-    const permissions=getGrantedPermissions(req);
-    const updateScope=req.user?.isSuperAdmin?'tenant':resolveGrantedScope(permissions,'evaluation','update');
-    const createScope=req.user?.isSuperAdmin?'tenant':resolveGrantedScope(permissions,'evaluation','create');
-    const owns=evaluation.get('userId')===(req.access?.userId??req.user?.id);
-    const canUpdate=!!updateScope && (updateScope!=='own'||owns);
-    const lockReason=!canUpdate?'NOT_OWNER':evaluation.get('status')==='COMPLETED'?'COMPLETED':!isEvaluationEditable(evaluation)?'DAY_EXPIRED':null;
-    return {canEdit:lockReason===null,canReassess:!!createScope,lockReason};
 }

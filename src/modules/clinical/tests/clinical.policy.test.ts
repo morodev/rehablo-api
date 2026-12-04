@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateRecordData,validateTemplate,expectedVersion,mayReadRecord,assertPathTransition,comparableKey,supportsPainFinding,painMeasurementComplete,painObservationContext,supportsProblemPainDetails,assertProblemPainDetailsUpdate,supportsProblemNarrative,assertProblemNarrativeUpdate,supportsProblemStiffnessDetails,assertProblemStiffnessDetailsUpdate} from '../services/clinical.policy.js';
+import {validateRecordData,expectedVersion,mayReadRecord,assertPathTransition,comparableKey,supportsPainFinding,painMeasurementComplete,painObservationContext,supportsProblemPainDetails,assertProblemPainDetailsUpdate,supportsProblemNarrative,assertProblemNarrativeUpdate,supportsProblemStiffnessDetails,assertProblemStiffnessDetailsUpdate} from '../services/clinical.policy.js';
 const id='11111111-1111-4111-8111-111111111111';
 test('missing severity remains absent while explicit zero remains a measurement',()=>{
  const data={code:'pain',source:'PATIENT',collectionState:'PRESENT'};
@@ -39,12 +39,6 @@ test('session does not trust a caller-supplied program snapshot',()=>{
 });
 test('repeated activity identifiers cannot overwrite separate results',()=>{
  assert.throws(()=>validateRecordData('SESSION',{programId:id,results:[{itemId:id,status:'PERFORMED'},{itemId:id,status:'PARTIAL'}]}));
-});
-test('template visibility is independent from actual responses and duplicates are rejected',()=>{
- const item={code:'pain',label:'Dolore',group:'SYMPTOMS',visibility:'PRIMARY',order:0,fields:['intensity']};
- assert.equal(validateTemplate({items:[item]}).items[0].visibility,'PRIMARY');
- assert.throws(()=>validateTemplate({items:[item,item]}));
- assert.throws(()=>validateTemplate({items:[{...item,visibility:'MANDATORY'}]}));
 });
 test('version conflicts and completed path transitions are explicit',()=>{
  assert.throws(()=>expectedVersion(2,3),(e:any)=>e.statusCode===409);
